@@ -7,9 +7,13 @@ RUN npm run build
 
 FROM python:3.12-slim
 WORKDIR /app
+
+ARG APP_COMMIT=unknown
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    DG_DATA_DIR=/data
+    DG_ENV=prod \
+    DG_DATA_DIR=/data \
+    DG_APP_COMMIT=${APP_COMMIT}
 
 COPY pyproject.toml README.md ./
 COPY gateway ./gateway
@@ -21,4 +25,7 @@ RUN pip install --no-cache-dir . && mkdir -p /data
 EXPOSE 8600
 VOLUME ["/data"]
 
-CMD ["uvicorn", "gateway.main:app", "--host", "0.0.0.0", "--port", "8600"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8600/healthz', timeout=3)" || exit 1
+
+CMD ["uvicorn", "gateway.main:app", "--host", "0.0.0.0", "--port", "8600", "--proxy-headers", "--forwarded-allow-ips=*"]

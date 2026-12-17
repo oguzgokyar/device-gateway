@@ -30,6 +30,11 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 _throttle = LoginThrottle()
 
 
+def _is_https_request(request: Request) -> bool:
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    return proto.lower() == "https"
+
+
 def _sanitize_device(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
     out.pop("token_hash", None)
@@ -102,7 +107,14 @@ async def auth_setup(body: LoginRequest, request: Request, response: Response) -
     except ValueError as exc:
         raise HTTPException(status_code=400, detail={"code": "weak_password", "message": str(exc)}) from exc
     token = issue_session(db, cfg)
-    response.set_cookie(COOKIE_NAME, token, httponly=True, samesite="lax", max_age=SESSION_TTL_S)
+    response.set_cookie(
+        COOKIE_NAME,
+        token,
+        httponly=True,
+        secure=_is_https_request(request),
+        samesite="lax",
+        max_age=SESSION_TTL_S,
+    )
     record_audit(db, "admin", "admin.setup")
     return {"ok": True}
 
@@ -119,7 +131,14 @@ async def auth_login(body: LoginRequest, request: Request, response: Response) -
         raise HTTPException(status_code=401, detail={"code": "invalid_credentials", "message": "Parola hatalı"})
     _throttle.reset(client_ip)
     token = issue_session(db, cfg)
-    response.set_cookie(COOKIE_NAME, token, httponly=True, samesite="lax", max_age=SESSION_TTL_S)
+    response.set_cookie(
+        COOKIE_NAME,
+        token,
+        httponly=True,
+        secure=_is_https_request(request),
+        samesite="lax",
+        max_age=SESSION_TTL_S,
+    )
     record_audit(db, "admin", "admin.login")
     return {"ok": True}
 

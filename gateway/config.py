@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     hello_timeout_s: float = 10.0
     command_timeout_s: float = 20.0
     allow_live_orders: bool = False
+    app_commit: str = "dev"
 
 
 def get_settings() -> Settings:

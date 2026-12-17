@@ -1,0 +1,26 @@
+services:
+  device-gateway:
+    build:
+      context: .
+      args:
+        APP_COMMIT: ${APP_COMMIT:-local}
+    image: device-gateway:latest
+    container_name: device-gateway
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - DG_ENV=prod
+      - DG_DATA_DIR=/data
+    ports:
+      - "${DG_BIND_PORT:-8600}:8600"
+    volumes:
+      - ./data:/data
+    mem_limit: 256m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8600/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

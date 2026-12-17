@@ -88,6 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "status": "ok",
             "version": __version__,
+            "commit": cfg.app_commit,
             "proto": PROTO_VERSION,
             "devices_online": len(hub.list_agents()),
             "skills": skills.names(),
