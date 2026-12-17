@@ -2,6 +2,22 @@ import React, { useEffect, useState } from "react";
 
 type Tab = "devices" | "setup" | "screen" | "accounts" | "clients" | "audit" | "settings";
 
+const TAB_TO_PATH: Record<Tab, string> = {
+  devices: "/devices",
+  setup: "/setup",
+  screen: "/screen",
+  accounts: "/accounts",
+  clients: "/api",
+  audit: "/audit",
+  settings: "/settings",
+};
+
+function tabFromPath(pathname: string): Tab {
+  const p = pathname.replace(/\/+$/, "") || "/";
+  const found = (Object.entries(TAB_TO_PATH) as [Tab, string][]).find(([, path]) => path === p);
+  return found ? found[0] : "devices";
+}
+
 async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     credentials: "include",
@@ -45,8 +61,22 @@ export default function App() {
   const [password, setPassword] = useState("");
   const [err, setErr] = useState("");
   const [info, setInfo] = useState("");
-  const [tab, setTab] = useState<Tab>("devices");
+  const [tab, setTabState] = useState<Tab>(() => tabFromPath(window.location.pathname));
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const setTab = (next: Tab) => {
+    setTabState(next);
+    const targetPath = TAB_TO_PATH[next];
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, "", targetPath);
+    }
+  };
+
+  useEffect(() => {
+    const onPop = () => setTabState(tabFromPath(window.location.pathname));
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
 
   const [devices, setDevices] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
@@ -755,6 +785,17 @@ export default function App() {
             {sysSettings?.global_kill_switch && <span className="badge err">ACİL DURDURMA AKTİF</span>}
           </div>
           <div className="row">
+            <button
+              type="button"
+              onClick={async () => {
+                const url = `${cleanBase}${TAB_TO_PATH[tab]}`;
+                await navigator.clipboard.writeText(url);
+                setInfo(`Sayfa linki kopyalandı: ${url}`);
+              }}
+              title="Bu sayfanın doğrudan linkini kopyala"
+            >
+              Linki Kopyala
+            </button>
             <button onClick={loadAllOverview}>Yenile</button>
             {tab !== "setup" && (
               <button className="primary" onClick={() => selectTab("setup")}>+ Yeni Cihaz</button>

@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from gateway import __version__
@@ -96,7 +97,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     web_dist = Path(__file__).resolve().parents[1] / "web" / "dist"
-    if web_dist.is_dir():
+    index_html = web_dist / "index.html"
+    if web_dist.is_dir() and index_html.is_file():
+        for spa_path in ("/devices", "/setup", "/screen", "/accounts", "/api", "/audit", "/settings"):
+            @app.get(spa_path, include_in_schema=False)
+            async def _spa_page() -> FileResponse:
+                return FileResponse(str(index_html))
+
         app.mount("/", StaticFiles(directory=str(web_dist), html=True), name="web")
 
     return app
