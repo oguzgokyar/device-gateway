@@ -358,7 +358,42 @@ export default function App() {
           </div>
 
           <div className="step">
-            <h4>3. Telefonda Yapılması Gereken Ayarlar (İlk Kurulum — Tek Seferlik)</h4>
+            <h4>3. Gerekli Uygulama ve Araçlar (İndirme Bağlantıları)</h4>
+            <div className="tools-grid">
+              <div className="tool-item">
+                <strong>Termux (Android — Zorunlu)</strong>
+                <div className="muted">Telefon ajanını çalıştıran terminal. Google Play yerine F-Droid veya GitHub APK kurun.</div>
+                <div style={{ marginTop: 4 }}>
+                  <a href="https://f-droid.org/packages/com.termux/" target="_blank" rel="noreferrer">F-Droid</a>{" · "}
+                  <a href="https://github.com/termux/termux-app/releases" target="_blank" rel="noreferrer">GitHub APK</a>
+                </div>
+              </div>
+              <div className="tool-item">
+                <strong>MetaTrader 5 (Android — MT5 Becerisi)</strong>
+                <div className="muted">MT5 becerisini kullanacaksanız telefonda kurulu ve demo/hesaba giriş yapılmış olmalı.</div>
+                <div style={{ marginTop: 4 }}>
+                  <a href="https://play.google.com/store/apps/details?id=net.metaquotes.metatrader5" target="_blank" rel="noreferrer">Google Play</a>
+                </div>
+              </div>
+              <div className="tool-item">
+                <strong>Android Platform Tools / ADB (Opsiyonel)</strong>
+                <div className="muted">Yalnız Android 10 veya USB ile <code>adb tcpip 5555</code> açmak için bilgisayarda gerekir.</div>
+                <div style={{ marginTop: 4 }}>
+                  <a href="https://developer.android.com/tools/releases/platform-tools" target="_blank" rel="noreferrer">Google Resmi İndirme</a>
+                </div>
+              </div>
+              <div className="tool-item">
+                <strong>Cloudflare Tunnel (Opsiyonel — Yerel Test)</strong>
+                <div className="muted">VPS olmadan yerel bilgisayarı geçici HTTPS/WSS ile telefona açmak için.</div>
+                <div style={{ marginTop: 4 }}>
+                  <a href="https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/" target="_blank" rel="noreferrer">cloudflared İndir</a>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="step">
+            <h4>4. Telefonda Yapılması Gereken Ayarlar (İlk Kurulum — Tek Seferlik)</h4>
             <ol className="guide-list">
               <li>
                 <strong>Termux Kurulumu:</strong> Google Play sürümü eski olduğu için <strong>F-Droid</strong> veya GitHub Releases üzerinden güncel Termux APK'sını kurun.
@@ -396,7 +431,7 @@ export default function App() {
           </div>
 
           <div className="step">
-            <h4>4. Tek-Satır Kurulum Komutu (Termux'a Yapıştırın)</h4>
+            <h4>5. Tek-Satır Kurulum Komutu (Termux'a Yapıştırın)</h4>
             {setupDevice ? (
               <>
                 <div className="muted" style={{ fontSize: 12 }}>
@@ -415,7 +450,7 @@ export default function App() {
 
           {setupDevice && (
             <div className="step" style={{ marginBottom: 0 }}>
-              <h4>5. Bağlantı Doğrulama</h4>
+              <h4>6. Bağlantı Doğrulama</h4>
               <div className="row">
                 <span className={`badge ${setupStatus?.online ? "on" : "off"}`}>
                   {setupStatus?.online ? `Bağlandı (pil: ${setupStatus.battery ?? "?"}%)` : "Bağlantı bekleniyor..."}

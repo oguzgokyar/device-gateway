@@ -52,3 +52,8 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; }
 .guide-list li { margin-bottom: 6px; }
 details.guide { margin-top: 8px; background: #0b0d11; border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; }
 details.guide summary { cursor: pointer; font-weight: 500; color: #93c5fd; font-size: 13px; }
+a { color: #60a5fa; text-decoration: none; }
+a:hover { text-decoration: underline; }
+.tools-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; margin-top: 8px; }
+.tool-item { background: #0b0d11; border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-size: 12px; }
+.tool-item strong { display: block; font-size: 13px; margin-bottom: 3px; }
