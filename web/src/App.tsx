@@ -70,6 +70,14 @@ export default function App() {
   const [deployToken, setDeployToken] = useState("");
   const [updateInfo, setUpdateInfo] = useState<any>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
+  const [deployJob, setDeployJob] = useState<{
+    phase: "triggering" | "building" | "restarting" | "done" | "error";
+    elapsed: number;
+    prevCommit: string;
+    newCommit?: string;
+    detail: string;
+    uuid?: string;
+  } | null>(null);
   const [curPw, setCurPw] = useState("");
   const [newPw, setNewPw] = useState("");
   const [newPw2, setNewPw2] = useState("");
@@ -418,13 +426,76 @@ export default function App() {
     if (!window.confirm("Coolify üzerinden GitHub'daki son sürüm çekilip yeni imaj derlenecek ve uygulama güncellenecek. Devam edilsin mi?")) return;
     setErr("");
     setUpdateBusy(true);
+    const prevCommit = sysSettings?.commit || "dev";
+    setDeployJob({
+      phase: "triggering",
+      elapsed: 0,
+      prevCommit,
+      detail: "Coolify Deploy Webhook çağrılıyor...",
+    });
     try {
       const r = await api<any>("/admin/update/deploy", { method: "POST" });
-      setInfo(r.message || "Coolify deploy tetiklendi.");
+      const baseCommit = r.previous_commit || prevCommit;
+      setDeployJob({
+        phase: "building",
+        elapsed: 0,
+        prevCommit: baseCommit,
+        uuid: r.deployment_uuid || "",
+        detail: r.message || "Coolify yeni sürümü derliyor...",
+      });
+
+      const started = Date.now();
+      let sawDown = false;
+      const timer = window.setInterval(() => {
+        const sec = Math.floor((Date.now() - started) / 1000);
+        setDeployJob((cur) => (cur && (cur.phase === "building" || cur.phase === "restarting") ? { ...cur, elapsed: sec } : cur));
+      }, 1000);
+
+      const poll = window.setInterval(async () => {
+        const sec = Math.floor((Date.now() - started) / 1000);
+        if (sec > 300) {
+          window.clearInterval(timer);
+          window.clearInterval(poll);
+          setUpdateBusy(false);
+          setDeployJob((cur) => (cur ? { ...cur, phase: "error", detail: "5 dakika içinde yeni sürüm algılanamadı. Coolify loglarını kontrol edin." } : cur));
+          return;
+        }
+        try {
+          const hr = await fetch("/healthz", { cache: "no-store" });
+          if (!hr.ok) {
+            sawDown = true;
+            setDeployJob((cur) => (cur ? { ...cur, phase: "restarting", detail: "Sunucu yeni sürümle yeniden başlatılıyor..." } : cur));
+            return;
+          }
+          const h = await hr.json();
+          const curCommit = h.commit || "";
+          if ((curCommit && curCommit !== baseCommit) || (sawDown && sec >= 10)) {
+            window.clearInterval(timer);
+            window.clearInterval(poll);
+            setUpdateBusy(false);
+            setDeployJob({
+              phase: "done",
+              elapsed: sec,
+              prevCommit: baseCommit,
+              newCommit: curCommit || baseCommit,
+              detail: `Güncelleme tamamlandı (${baseCommit} → ${curCommit || "güncel"})`,
+            });
+            loadSettings().catch(() => {});
+          }
+        } catch {
+          sawDown = true;
+          setDeployJob((cur) => (cur ? { ...cur, phase: "restarting", detail: "Yeni konteyner ayağa kalkıyor, bağlantı bekleniyor..." } : cur));
+        }
+      }, 4000);
     } catch (ex: any) {
-      setErr(ex.message);
-    } finally {
       setUpdateBusy(false);
+      setDeployJob({
+        phase: "error",
+        elapsed: 0,
+        prevCommit,
+        detail: ex.message || "Coolify webhook başlatılamadı.",
+      });
+      setErr(ex.message);
     }
   };
 
@@ -583,6 +654,46 @@ export default function App() {
         </header>
 
         <main className="content">
+          {deployJob && (
+            <div className={`job-banner ${deployJob.phase === "done" ? "done" : deployJob.phase === "error" ? "error" : ""}`}>
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <div className="row">
+                  {(deployJob.phase === "triggering" || deployJob.phase === "building" || deployJob.phase === "restarting") && <span className="spinner" />}
+                  <strong>
+                    {deployJob.phase === "done"
+                      ? "Güncelleme Tamamlandı"
+                      : deployJob.phase === "error"
+                        ? "Güncelleme Hatası"
+                        : `Coolify Güncellemesi Sürüyor (${deployJob.elapsed} sn)`}
+                  </strong>
+                  <span className="muted" style={{ fontSize: 13 }}>{deployJob.detail}</span>
+                </div>
+                <div className="row">
+                  {deployJob.phase === "done" && (
+                    <button className="primary" onClick={() => window.location.reload()}>Sayfayı Yenile</button>
+                  )}
+                  {(deployJob.phase === "done" || deployJob.phase === "error") && (
+                    <button onClick={() => setDeployJob(null)}>Kapat</button>
+                  )}
+                </div>
+              </div>
+              <div className="job-steps">
+                <span className={`job-step ${deployJob.phase === "triggering" ? "active" : "done"}`}>1. Başlatıldı</span>
+                <span className={`job-step ${deployJob.phase === "building" ? "active" : deployJob.phase === "restarting" || deployJob.phase === "done" ? "done" : ""}`}>2. Coolify Derliyor</span>
+                <span className={`job-step ${deployJob.phase === "restarting" ? "active" : deployJob.phase === "done" ? "done" : ""}`}>3. Yeniden Başlıyor</span>
+                <span className={`job-step ${deployJob.phase === "done" ? "done" : ""}`}>4. Tamamlandı</span>
+              </div>
+            </div>
+          )}
+          {diagLoading && (
+            <div className="job-banner">
+              <div className="row">
+                <span className="spinner" />
+                <strong>8 Adımlı Deneme Testi Çalışıyor...</strong>
+                <span className="muted" style={{ fontSize: 13 }}>Telefon bağlantısı, pil, ekran ve MT5 kontrol ediliyor.</span>
+              </div>
+            </div>
+          )}
           {err && <div className="alert err">{err}</div>}
           {info && <div className="alert ok">{info}</div>}
 

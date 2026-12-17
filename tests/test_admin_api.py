@@ -71,6 +71,25 @@ def test_admin_auth_and_device_crud(tmp_path: Path):
         assert client.post("/admin/auth/login", json={"password": "yeni-parola-2026"}).status_code == 200
 
 
+def test_admin_can_change_password_even_when_env_hash_set(tmp_path: Path):
+    from gateway.security.admin_auth import hash_password
+
+    app = create_app(
+        Settings(
+            data_dir=str(tmp_path),
+            admin_password_hash=hash_password("ilk-env-parola"),
+            ping_interval_s=60.0,
+        )
+    )
+    with TestClient(app) as client:
+        assert client.post("/admin/auth/login", json={"password": "ilk-env-parola"}).status_code == 200
+        r = client.post("/admin/auth/change-password", json={"current_password": "ilk-env-parola", "new_password": "yeni-db-parola"})
+        assert r.status_code == 200
+        client.post("/admin/auth/logout")
+        assert client.post("/admin/auth/login", json={"password": "ilk-env-parola"}).status_code == 401
+        assert client.post("/admin/auth/login", json={"password": "yeni-db-parola"}).status_code == 200
+
+
 def test_admin_command_and_screenshot_over_ws(tmp_path: Path):
     app = create_app(Settings(data_dir=str(tmp_path), ping_interval_s=60.0))
     with TestClient(app) as client:

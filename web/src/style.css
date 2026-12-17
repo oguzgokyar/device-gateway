@@ -323,6 +323,44 @@ details.guide summary { cursor: pointer; font-weight: 500; color: var(--accent);
 }
 .auth-card { width: 100%; max-width: 390px; }
 
+/* ---- Canlı İşlem / İlerleme Göstergesi ---- */
+@keyframes spin { to { transform: rotate(360deg); } }
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  display: inline-block;
+  animation: spin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+.job-banner {
+  background: var(--accent-soft);
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+.job-banner.done { background: #f0fdf4; border-color: #bbf7d0; }
+.job-banner.error { background: #fef2f2; border-color: #fecaca; }
+.job-steps {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.job-step {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.job-step.active { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.job-step.done { border-color: #86efac; color: var(--ok); background: #f0fdf4; }
+
 /* ---- Responsive (Tablet & Mobile) ---- */
 @media (max-width: 900px) {
   .screen-grid { grid-template-columns: 1fr; }

@@ -166,11 +166,6 @@ async def auth_change_password(
 ) -> dict[str, Any]:
     db = request.app.state.db
     cfg = request.app.state.settings
-    if (cfg.admin_password_hash or "").strip():
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "env_locked", "message": "Parola DG_ADMIN_PASSWORD_HASH ortam değişkeni ile sabitlenmiş; panelden değiştirilemez."},
-        )
     if not check_password(db, body.current_password, cfg):
         raise HTTPException(status_code=401, detail={"code": "invalid_credentials", "message": "Mevcut parola hatalı"})
     try:
@@ -614,28 +609,43 @@ async def admin_trigger_coolify_deploy(request: Request, _admin: str = Depends(r
         headers["Authorization"] = f"Bearer {webhook_token}"
 
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            # Coolify v4 webhook'ları GET veya POST kabul eder; POST standarttır
-            resp = await client.post(webhook_url, headers=headers)
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+            # Coolify v4 Deploy Webhook resmi olarak GET kullanır; 405 gelirse POST deneriz
+            resp = await client.get(webhook_url, headers=headers)
             if resp.status_code == 405:
-                resp = await client.get(webhook_url, headers=headers)
+                resp = await client.post(webhook_url, headers=headers)
     except Exception as exc:
         record_audit(db, "admin", "update.coolify_deploy", ok=False, error=str(exc))
         raise HTTPException(status_code=502, detail={"code": "coolify_unreachable", "message": f"Coolify'a ulaşılamadı: {exc}"}) from exc
 
     ok = 200 <= resp.status_code < 300
-    record_audit(db, "admin", "update.coolify_deploy", ok=ok, error=None if ok else f"HTTP {resp.status_code}")
-    if not ok:
-        raise HTTPException(
-            status_code=502,
-            detail={"code": "coolify_error", "message": f"Coolify HTTP {resp.status_code} döndü (Token/URL kontrol edin)"},
-        )
-
-    detail_msg = "Coolify deploy tetiklendi. GitHub'dan yeni sürüm çekilip 1-2 dakika içinde devreye alınacak."
+    body_text = ""
+    deployment_uuid = ""
     try:
         body = resp.json()
-        if isinstance(body, dict) and body.get("message"):
-            detail_msg = f"Coolify: {body['message']}"
+        if isinstance(body, dict):
+            body_text = str(body.get("message") or "")
+            deployments = body.get("deployments") or []
+            if deployments and isinstance(deployments[0], dict):
+                deployment_uuid = str(deployments[0].get("deployment_uuid") or "")
+                body_text = str(deployments[0].get("message") or body_text)
     except Exception:
-        pass
-    return {"ok": True, "message": detail_msg}
+        body_text = resp.text[:160].strip()
+
+    record_audit(db, "admin", "update.coolify_deploy", ok=ok, error=None if ok else f"HTTP {resp.status_code}: {body_text}")
+    if not ok:
+        hint = " (Coolify API Token — Bearer alanını doldurun)" if resp.status_code == 401 else ""
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "code": "coolify_error",
+                "message": f"Coolify HTTP {resp.status_code}{': ' + body_text if body_text else ''}{hint}",
+            },
+        )
+
+    return {
+        "ok": True,
+        "deployment_uuid": deployment_uuid,
+        "previous_commit": resolve_app_commit(request.app.state.settings),
+        "message": body_text or "Coolify deploy kuyruğa alındı.",
+    }

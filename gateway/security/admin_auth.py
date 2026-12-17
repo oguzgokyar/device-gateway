@@ -38,7 +38,8 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 def _configured_hash(db: Any, cfg: Any) -> str:
-    return (getattr(cfg, "admin_password_hash", "") or "").strip() or db.get_setting(_HASH_KEY, "")
+    """Önce DB'de (panelden) kaydedilmiş parola hash'ini, yoksa DG_ADMIN_PASSWORD_HASH env'ini okur."""
+    return db.get_setting(_HASH_KEY, "").strip() or (getattr(cfg, "admin_password_hash", "") or "").strip()
 
 
 def _session_secret(db: Any, cfg: Any) -> bytes:
