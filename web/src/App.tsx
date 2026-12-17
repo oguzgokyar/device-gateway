@@ -70,6 +70,9 @@ export default function App() {
   const [deployToken, setDeployToken] = useState("");
   const [updateInfo, setUpdateInfo] = useState<any>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
+  const [curPw, setCurPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [newPw2, setNewPw2] = useState("");
 
   // Kurulum
   const [newSerial, setNewSerial] = useState("");
@@ -422,6 +425,31 @@ export default function App() {
       setErr(ex.message);
     } finally {
       setUpdateBusy(false);
+    }
+  };
+
+  const changePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr("");
+    if (newPw.length < 8) {
+      setErr("Yeni parola en az 8 karakter olmalı.");
+      return;
+    }
+    if (newPw !== newPw2) {
+      setErr("Yeni parolalar eşleşmiyor.");
+      return;
+    }
+    try {
+      await api("/admin/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({ current_password: curPw, new_password: newPw }),
+      });
+      setCurPw("");
+      setNewPw("");
+      setNewPw2("");
+      setInfo("Yönetici parolası güncellendi. Diğer açık oturumlar sonlandırıldı.");
+    } catch (ex: any) {
+      setErr(ex.message);
     }
   };
 
@@ -1098,6 +1126,40 @@ export default function App() {
                 {updateInfo.latest_message && <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>Son değişiklik: {updateInfo.latest_message}</div>}
               </div>
             )}
+          </div>
+
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>Yönetici Parolasını Değiştir</h3>
+            <p className="page-desc">Parolanızı değiştirdiğinizde diğer tarayıcılardaki tüm açık oturumlar otomatik sonlandırılır.</p>
+            <form onSubmit={changePassword}>
+              <div className="row">
+                <input
+                  type="password"
+                  style={{ maxWidth: 220 }}
+                  value={curPw}
+                  onChange={(e) => setCurPw(e.target.value)}
+                  placeholder="Mevcut parola"
+                  required
+                />
+                <input
+                  type="password"
+                  style={{ maxWidth: 220 }}
+                  value={newPw}
+                  onChange={(e) => setNewPw(e.target.value)}
+                  placeholder="Yeni parola (en az 8 karakter)"
+                  required
+                />
+                <input
+                  type="password"
+                  style={{ maxWidth: 220 }}
+                  value={newPw2}
+                  onChange={(e) => setNewPw2(e.target.value)}
+                  placeholder="Yeni parola (tekrar)"
+                  required
+                />
+                <button className="primary" type="submit">Parolayı Güncelle</button>
+              </div>
+            </form>
           </div>
         </>
       )}

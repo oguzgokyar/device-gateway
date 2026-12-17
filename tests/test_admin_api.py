@@ -60,6 +60,16 @@ def test_admin_auth_and_device_crud(tmp_path: Path):
         assert client.post("/admin/auth/login", json={"password": "admin-parola-2026"}).status_code == 200
         assert client.get("/admin/devices").status_code == 200
 
+        # Parola değiştirme
+        assert client.post("/admin/auth/change-password", json={"current_password": "yanlis", "new_password": "yeni-parola-2026"}).status_code == 401
+        assert client.post("/admin/auth/change-password", json={"current_password": "admin-parola-2026", "new_password": "kisa"}).status_code == 400
+        assert client.post("/admin/auth/change-password", json={"current_password": "admin-parola-2026", "new_password": "yeni-parola-2026"}).status_code == 200
+        # Yeni oturum geçerli, eski parola artık çalışmaz
+        assert client.get("/admin/devices").status_code == 200
+        client.post("/admin/auth/logout")
+        assert client.post("/admin/auth/login", json={"password": "admin-parola-2026"}).status_code == 401
+        assert client.post("/admin/auth/login", json={"password": "yeni-parola-2026"}).status_code == 200
+
 
 def test_admin_command_and_screenshot_over_ws(tmp_path: Path):
     app = create_app(Settings(data_dir=str(tmp_path), ping_interval_s=60.0))

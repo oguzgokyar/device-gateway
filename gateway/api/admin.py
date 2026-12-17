@@ -45,6 +45,11 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1)
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1)
+    new_password: str = Field(min_length=1)
+
+
 class CreateDeviceRequest(BaseModel):
     serial: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9._-]+$")
     name: Optional[str] = None
@@ -149,6 +154,40 @@ async def auth_login(body: LoginRequest, request: Request, response: Response) -
 @router.post("/auth/logout")
 async def auth_logout(response: Response) -> dict[str, Any]:
     response.delete_cookie(COOKIE_NAME)
+    return {"ok": True}
+
+
+@router.post("/auth/change-password")
+async def auth_change_password(
+    body: ChangePasswordRequest,
+    request: Request,
+    response: Response,
+    _admin: str = Depends(require_admin),
+) -> dict[str, Any]:
+    db = request.app.state.db
+    cfg = request.app.state.settings
+    if (cfg.admin_password_hash or "").strip():
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "env_locked", "message": "Parola DG_ADMIN_PASSWORD_HASH ortam değişkeni ile sabitlenmiş; panelden değiştirilemez."},
+        )
+    if not check_password(db, body.current_password, cfg):
+        raise HTTPException(status_code=401, detail={"code": "invalid_credentials", "message": "Mevcut parola hatalı"})
+    try:
+        set_password(db, body.new_password)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "weak_password", "message": str(exc)}) from exc
+
+    token = issue_session(db, cfg)
+    response.set_cookie(
+        COOKIE_NAME,
+        token,
+        httponly=True,
+        secure=_is_https_request(request),
+        samesite="lax",
+        max_age=SESSION_TTL_S,
+    )
+    record_audit(db, "admin", "admin.change_password")
     return {"ok": True}
 
 
