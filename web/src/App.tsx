@@ -925,7 +925,7 @@ export default function App() {
           </form>
 
           {createdKey && (
-            <div className="card" style={{ background: "#0b0d11" }}>
+            <div className="card" style={{ background: "var(--surface-2)" }}>
               <strong>{createdKey.name} — Yeni API Anahtarı (yalnızca bir kez gösterilir):</strong>
               <CmdBox text={createdKey.api_key} />
               <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>Hazır Python SDK kullanım örneği:</div>
@@ -1070,7 +1070,7 @@ export default function App() {
             </div>
 
             {updateInfo && (
-              <div className="card" style={{ background: "#0b0d11", marginBottom: 12 }}>
+              <div className="card" style={{ background: "var(--surface-2)", marginBottom: 12 }}>
                 <div className="row" style={{ justifyContent: "space-between" }}>
                   <span>
                     Çalışan: <strong className="mono">{updateInfo.current_commit}</strong>
