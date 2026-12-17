@@ -58,7 +58,15 @@ export default function App() {
     global_kill_switch: boolean;
     allow_live_orders: boolean;
     skills: string[];
+    version?: string;
+    commit?: string;
+    github_repo?: string;
+    deploy_webhook_configured?: boolean;
   } | null>(null);
+  const [githubRepo, setGithubRepo] = useState("oguzgokyar/device-gateway");
+  const [deployWebhook, setDeployWebhook] = useState("");
+  const [updateInfo, setUpdateInfo] = useState<any>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
 
   // Kurulum
   const [newSerial, setNewSerial] = useState("");
@@ -101,6 +109,7 @@ export default function App() {
     const s = await api<any>("/admin/settings");
     setSysSettings(s);
     setPublicUrl(s.public_url);
+    if (s.github_repo) setGithubRepo(s.github_repo);
   };
   const loadAccounts = async () => setAccounts(await api<any[]>("/admin/accounts"));
   const loadClients = async () => setClients(await api<any[]>("/admin/clients"));
@@ -368,6 +377,47 @@ export default function App() {
       body: JSON.stringify({ active: !sysSettings.global_kill_switch }),
     });
     await loadSettings();
+  };
+
+  const saveUpdateSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr("");
+    try {
+      const payload: Record<string, string> = { github_repo: githubRepo.trim() };
+      if (deployWebhook.trim()) payload.deploy_webhook_url = deployWebhook.trim();
+      const s = await api<any>("/admin/settings", { method: "PUT", body: JSON.stringify(payload) });
+      setSysSettings(s);
+      setDeployWebhook("");
+      setInfo("Güncelleme ayarları kaydedildi.");
+    } catch (ex: any) {
+      setErr(ex.message);
+    }
+  };
+
+  const checkUpdate = async () => {
+    setErr("");
+    setUpdateBusy(true);
+    try {
+      setUpdateInfo(await api("/admin/update/check"));
+    } catch (ex: any) {
+      setErr(ex.message);
+    } finally {
+      setUpdateBusy(false);
+    }
+  };
+
+  const triggerUpdate = async () => {
+    if (!window.confirm("VPS üzerinde GitHub'daki son sürüm çekilip uygulama yeniden başlatılacak. Devam edilsin mi?")) return;
+    setErr("");
+    setUpdateBusy(true);
+    try {
+      const r = await api<any>("/admin/update/trigger", { method: "POST" });
+      setInfo(r.message || "Güncelleme başlatıldı.");
+    } catch (ex: any) {
+      setErr(ex.message);
+    } finally {
+      setUpdateBusy(false);
+    }
   };
 
   if (!auth) return <div className="wrap muted">Yükleniyor...</div>;
@@ -871,43 +921,116 @@ export default function App() {
 
       {/* ---- 7. AYARLAR ---- */}
       {tab === "settings" && (
-        <div className="card">
-          <h3 style={{ marginTop: 0 }}>Genel Ayarlar</h3>
-          <form onSubmit={savePublicUrl} style={{ marginBottom: 18 }}>
-            <label className="muted" style={{ display: "block", marginBottom: 6 }}>
-              Kanonik Proje URL'si (VPS alan adı veya yerel IP — tüm kurulum betikleri, WSS bağlantısı ve güncelleme adresleri tek merkezden güncellenir)
-            </label>
-            <div className="row">
-              <input style={{ maxWidth: 420 }} value={publicUrl} onChange={(e) => setPublicUrl(e.target.value)} placeholder="https://cihaz.atolyehanem.com" required />
-              <button className="primary" type="submit">Kaydet</button>
+        <>
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>Genel Ayarlar</h3>
+            <form onSubmit={savePublicUrl} style={{ marginBottom: 18 }}>
+              <label className="muted" style={{ display: "block", marginBottom: 6 }}>
+                Kanonik Proje URL'si (VPS alan adı veya yerel IP — tüm kurulum betikleri, WSS bağlantısı ve güncelleme adresleri tek merkezden güncellenir)
+              </label>
+              <div className="row">
+                <input style={{ maxWidth: 420 }} value={publicUrl} onChange={(e) => setPublicUrl(e.target.value)} placeholder="https://cihaz.atolyehanem.com" required />
+                <button className="primary" type="submit">Kaydet</button>
+              </div>
+              {sysSettings && (
+                <div className="muted mono" style={{ marginTop: 8 }}>
+                  Ajan WSS: {sysSettings.ws_url}<br />
+                  Ajan İndirme: {sysSettings.public_url}/agent/v1/phone_agent.py
+                </div>
+              )}
+            </form>
+
+            <hr style={{ border: 0, borderTop: "1px solid var(--border)", margin: "16px 0" }} />
+
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <div>
+                <strong>Global Acil Durdurma (Kill-Switch)</strong>
+                <div className="muted" style={{ fontSize: 12 }}>Aktifken tüm istemci görevleri anında durdurulur/reddedilir.</div>
+              </div>
+              <button className={sysSettings?.global_kill_switch ? "danger" : ""} onClick={toggleKillSwitch}>
+                {sysSettings?.global_kill_switch ? "AKTİF — Kapat" : "Pasif — Etkinleştir"}
+              </button>
             </div>
+
             {sysSettings && (
-              <div className="muted mono" style={{ marginTop: 8 }}>
-                Ajan WSS: {sysSettings.ws_url}<br />
-                Ajan İndirme: {sysSettings.public_url}/agent/v1/phone_agent.py
+              <div className="muted" style={{ marginTop: 16, fontSize: 12 }}>
+                Yüklü uygulama becerileri: <span className="mono">{sysSettings.skills.join(", ")}</span> · Canlı emir modu:{" "}
+                <strong className="mono">{sysSettings.allow_live_orders ? "AÇIK" : "KAPALI (yalnız dry-run)"}</strong>
               </div>
             )}
-          </form>
-
-          <hr style={{ border: 0, borderTop: "1px solid var(--border)", margin: "16px 0" }} />
-
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <div>
-              <strong>Global Acil Durdurma (Kill-Switch)</strong>
-              <div className="muted" style={{ fontSize: 12 }}>Aktifken tüm istemci görevleri anında durdurulur/reddedilir.</div>
-            </div>
-            <button className={sysSettings?.global_kill_switch ? "danger" : ""} onClick={toggleKillSwitch}>
-              {sysSettings?.global_kill_switch ? "AKTİF — Kapat" : "Pasif — Etkinleştir"}
-            </button>
           </div>
 
-          {sysSettings && (
-            <div className="muted" style={{ marginTop: 16, fontSize: 12 }}>
-              Yüklü uygulama becerileri: <span className="mono">{sysSettings.skills.join(", ")}</span> · Canlı emir modu:{" "}
-              <strong className="mono">{sysSettings.allow_live_orders ? "AÇIK" : "KAPALI (yalnız dry-run)"}</strong>
+          <div className="card">
+            <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+              <h3 style={{ margin: 0 }}>Uygulama Güncelleme (GitHub → VPS)</h3>
+              <span className="mono muted">
+                Sürüm: v{sysSettings?.version || "0.0.1"} ({sysSettings?.commit || "dev"})
+              </span>
             </div>
-          )}
-        </div>
+            <p className="page-desc">
+              GitHub'daki güncel sürümü kontrol edin ve Coolify / VPS Deploy Webhook üzerinden tek tıkla güncelleyin.
+            </p>
+
+            <form onSubmit={saveUpdateSettings} style={{ marginBottom: 14 }}>
+              <div className="row" style={{ marginBottom: 8 }}>
+                <input
+                  style={{ maxWidth: 260 }}
+                  value={githubRepo}
+                  onChange={(e) => setGithubRepo(e.target.value)}
+                  placeholder="kullanici/repo"
+                  title="GitHub Repo"
+                />
+                <input
+                  style={{ maxWidth: 420 }}
+                  value={deployWebhook}
+                  onChange={(e) => setDeployWebhook(e.target.value)}
+                  placeholder={sysSettings?.deploy_webhook_configured ? "Deploy Webhook kayıtlı (değiştirmek için yenisini yazın)" : "Coolify / VPS Deploy Webhook URL (https://...)"}
+                />
+                <button type="submit">Kaydet</button>
+              </div>
+            </form>
+
+            <div className="row" style={{ marginBottom: 12 }}>
+              <button disabled={updateBusy} onClick={checkUpdate}>
+                {updateBusy ? "Kontrol ediliyor..." : "Güncellemeyi Kontrol Et"}
+              </button>
+              <button
+                className="primary"
+                disabled={updateBusy || !sysSettings?.deploy_webhook_configured}
+                onClick={triggerUpdate}
+                title={sysSettings?.deploy_webhook_configured ? "VPS'te yeni sürümü çek ve yeniden başlat" : "Önce Deploy Webhook URL kaydedin"}
+              >
+                VPS'te Şimdi Güncelle
+              </button>
+              <span className={`badge ${sysSettings?.deploy_webhook_configured ? "on" : "off"}`}>
+                {sysSettings?.deploy_webhook_configured ? "Webhook Hazır" : "Webhook Tanımlı Değil"}
+              </span>
+            </div>
+
+            {updateInfo && (
+              <div className="card" style={{ background: "#0b0d11", marginBottom: 12 }}>
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <span>
+                    Çalışan: <strong className="mono">{updateInfo.current_commit}</strong>
+                    {updateInfo.latest_commit && (
+                      <> · GitHub Son: <strong className="mono">{updateInfo.latest_commit}</strong></>
+                    )}
+                  </span>
+                  <span className={`badge ${updateInfo.update_available ? "err" : "on"}`}>
+                    {updateInfo.update_available ? "Yeni Sürüm Var" : updateInfo.latest_commit ? "Güncel" : "Bilgi"}
+                  </span>
+                </div>
+                {updateInfo.latest_message && <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>Son değişiklik: {updateInfo.latest_message}</div>}
+                {updateInfo.note && <div className="warn">{updateInfo.note}</div>}
+              </div>
+            )}
+
+            <div className="muted" style={{ fontSize: 12 }}>
+              Coolify kullanmıyorsanız VPS SSH üzerinden tek komutla güncelleme:
+            </div>
+            <CmdBox text="cd ~/device-gateway && ./scripts/update-vps.sh" />
+          </div>
+        </>
       )}
     </div>
   );

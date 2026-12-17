@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     command_timeout_s: float = 20.0
     allow_live_orders: bool = False
     app_commit: str = "dev"
+    github_repo: str = "oguzgokyar/device-gateway"
+    github_token: str = ""
 
 
 def get_settings() -> Settings:

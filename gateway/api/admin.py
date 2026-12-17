@@ -83,7 +83,9 @@ class CreateAccountRequest(BaseModel):
 
 
 class UpdateSettingsRequest(BaseModel):
-    public_url: str = Field(min_length=1, max_length=256)
+    public_url: Optional[str] = Field(default=None, max_length=256)
+    github_repo: Optional[str] = Field(default=None, max_length=128)
+    deploy_webhook_url: Optional[str] = Field(default=None, max_length=512)
 
 
 # ---- Auth ----
@@ -457,16 +459,24 @@ async def admin_delete_account(
 
 @router.get("/settings")
 async def admin_get_settings(request: Request, _admin: str = Depends(require_admin)) -> dict[str, Any]:
+    from gateway import __version__
+
     db = request.app.state.db
     cfg = request.app.state.settings
     public_url = resolve_public_url(db, cfg)
     ws_url = ("wss://" + public_url[8:] if public_url.startswith("https://") else "ws://" + public_url[7:] if public_url.startswith("http://") else public_url) + "/agent/v1/connect"
+    repo = db.get_setting("github_repo", "").strip() or cfg.github_repo
+    webhook_set = bool(db.get_setting("deploy_webhook_url", "").strip())
     return {
         "public_url": public_url,
         "ws_url": ws_url,
         "global_kill_switch": db.get_setting("global_kill_switch", "0") == "1",
         "allow_live_orders": cfg.allow_live_orders,
         "skills": request.app.state.skills.names(),
+        "version": __version__,
+        "commit": cfg.app_commit,
+        "github_repo": repo,
+        "deploy_webhook_configured": webhook_set,
     }
 
 
@@ -476,10 +486,100 @@ async def admin_update_settings(
     request: Request,
     _admin: str = Depends(require_admin),
 ) -> dict[str, Any]:
-    url = body.public_url.strip().rstrip("/")
-    if not (url.startswith("http://") or url.startswith("https://")):
-        raise HTTPException(status_code=400, detail={"code": "invalid_url", "message": "URL http:// veya https:// ile başlamalı"})
     db = request.app.state.db
-    db.set_setting("public_url", url)
-    record_audit(db, "admin", "settings.update", params={"public_url": url})
+    changed: dict[str, Any] = {}
+    if body.public_url is not None:
+        url = body.public_url.strip().rstrip("/")
+        if not (url.startswith("http://") or url.startswith("https://")):
+            raise HTTPException(status_code=400, detail={"code": "invalid_url", "message": "URL http:// veya https:// ile başlamalı"})
+        db.set_setting("public_url", url)
+        changed["public_url"] = url
+    if body.github_repo is not None:
+        repo = body.github_repo.strip()
+        if repo and "/" not in repo:
+            raise HTTPException(status_code=400, detail={"code": "invalid_repo", "message": "Repo 'kullanici/repo' biçiminde olmalı"})
+        db.set_setting("github_repo", repo)
+        changed["github_repo"] = repo
+    if body.deploy_webhook_url is not None:
+        wh = body.deploy_webhook_url.strip()
+        if wh and not (wh.startswith("http://") or wh.startswith("https://")):
+            raise HTTPException(status_code=400, detail={"code": "invalid_webhook", "message": "Webhook URL http:// veya https:// ile başlamalı"})
+        db.set_setting("deploy_webhook_url", wh)
+        changed["deploy_webhook_configured"] = bool(wh)
+    record_audit(db, "admin", "settings.update", params=changed)
     return await admin_get_settings(request, _admin)
+
+
+@router.get("/update/check")
+async def admin_check_update(request: Request, _admin: str = Depends(require_admin)) -> dict[str, Any]:
+    """GitHub'daki son commit ile çalışan sürümü karşılaştırır."""
+    import httpx
+
+    db = request.app.state.db
+    cfg = request.app.state.settings
+    repo = db.get_setting("github_repo", "").strip() or cfg.github_repo
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "device-gateway"}
+    if cfg.github_token:
+        headers["Authorization"] = f"Bearer {cfg.github_token}"
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(f"https://api.github.com/repos/{repo}/commits/master", headers=headers)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail={"code": "github_unreachable", "message": f"GitHub'a ulaşılamadı: {exc}"}) from exc
+
+    if resp.status_code in (401, 403, 404):
+        return {
+            "repo": repo,
+            "current_commit": cfg.app_commit,
+            "latest_commit": None,
+            "update_available": False,
+            "note": "Private repo okunamadı. Otomatik sürüm kontrolü için VPS ortam değişkenine DG_GITHUB_TOKEN ekleyin veya doğrudan Deploy Webhook ile güncelleyin.",
+        }
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=502, detail={"code": "github_error", "message": f"GitHub HTTP {resp.status_code}"})
+
+    data = resp.json()
+    latest_sha = str(data.get("sha", ""))[:7]
+    commit_info = data.get("commit") or {}
+    message = str(commit_info.get("message", "")).splitlines()[0] if commit_info.get("message") else ""
+    date = (commit_info.get("committer") or {}).get("date", "")
+    update_available = bool(latest_sha) and cfg.app_commit not in ("", "dev", "unknown") and not latest_sha.startswith(cfg.app_commit[:7])
+    return {
+        "repo": repo,
+        "current_commit": cfg.app_commit,
+        "latest_commit": latest_sha,
+        "latest_message": message,
+        "latest_date": date,
+        "update_available": update_available,
+        "note": "",
+    }
+
+
+@router.post("/update/trigger")
+async def admin_trigger_update(request: Request, _admin: str = Depends(require_admin)) -> dict[str, Any]:
+    """Kayıtlı Coolify / VPS Deploy Webhook URL'sini tetikleyerek güncellemeyi başlatır."""
+    import httpx
+
+    db = request.app.state.db
+    webhook_url = db.get_setting("deploy_webhook_url", "").strip()
+    if not webhook_url:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "webhook_not_configured",
+                "message": "Önce Ayarlar'dan Coolify/VPS Deploy Webhook URL'sini kaydedin veya VPS'te './scripts/update-vps.sh' çalıştırın.",
+            },
+        )
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(webhook_url)
+    except Exception as exc:
+        record_audit(db, "admin", "update.trigger", ok=False, error=str(exc))
+        raise HTTPException(status_code=502, detail={"code": "webhook_failed", "message": f"Deploy webhook hatası: {exc}"}) from exc
+
+    ok = 200 <= resp.status_code < 300
+    record_audit(db, "admin", "update.trigger", ok=ok, error=None if ok else f"HTTP {resp.status_code}")
+    if not ok:
+        raise HTTPException(status_code=502, detail={"code": "webhook_error", "message": f"Deploy webhook HTTP {resp.status_code} döndü"})
+    return {"ok": True, "message": "Güncelleme VPS'te tetiklendi. 1-2 dakika içinde yeni sürüm devreye girecektir."}

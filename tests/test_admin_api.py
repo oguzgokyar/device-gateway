@@ -150,3 +150,9 @@ def test_admin_settings_public_url_propagates_everywhere(tmp_path: Path):
         diag = client.post("/admin/devices/galaxy_a11/diagnostic?dry_run=true")
         assert diag.status_code == 200
         assert diag.json()["passed"] == 8 and diag.json()["total"] == 8
+
+        # 5. Deploy webhook ayarlı değilken update/trigger -> 400
+        assert client.post("/admin/update/trigger").status_code == 400
+        upd2 = client.put("/admin/settings", json={"deploy_webhook_url": "https://coolify.example.com/api/v1/deploy?uuid=123"})
+        assert upd2.status_code == 200
+        assert upd2.json()["deploy_webhook_configured"] is True
