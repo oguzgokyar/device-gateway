@@ -768,6 +768,25 @@ export default function App() {
               </div>
             </div>
           )}
+
+          <details className="guide" style={{ marginTop: 14 }}>
+            <summary>Kurulumda Hata Alırsanız (Sık Karşılaşılan Termux Sorunları)</summary>
+            <ol className="guide-list">
+              <li>
+                <strong>"Some index files failed to download" hatası:</strong> Termux depo aynası yanıt vermiyordur veya Google Play sürümü kuruludur. Önce ayna değiştirip tekrar deneyin:
+                <CmdBox text="termux-change-repo" />
+                <div className="muted" style={{ fontSize: 12 }}>Menüden farklı bir ayna (ör. Grimler / Cloudflare) seçin. Hâlâ hata veriyorsa Termux'u kaldırıp yukarıdaki GitHub APK / F-Droid sürümünü kurun.</div>
+              </li>
+              <li>
+                <strong>"ADB hedefi yanıt vermedi" / cihaz offline görünüyorsa:</strong> Termux'ta yerel ADB bağlantısını kontrol edin:
+                <CmdBox text="adb connect 127.0.0.1:5555 && adb devices" />
+              </li>
+              <li>
+                <strong>Ajan durduysa veya log görmek için:</strong>
+                <CmdBox text="cd ~/dg_agent && ./start.sh" />
+              </li>
+            </ol>
+          </details>
         </div>
       )}
 
