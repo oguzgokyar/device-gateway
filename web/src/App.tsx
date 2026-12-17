@@ -358,12 +358,41 @@ export default function App() {
           </div>
 
           <div className="step">
-            <h4>3. Telefonda Hazırlık (Termux + Kablosuz Hata Ayıklama)</h4>
-            <div className="muted" style={{ fontSize: 13 }}>
-              1) Telefona <strong>Termux</strong> (F-Droid sürümü) kurun.<br />
-              2) <strong>Geliştirici Seçenekleri → Kablosuz Hata Ayıklama</strong> açın ve yerel ADB'yi bağlayın:
-            </div>
-            <CmdBox text="pkg install -y android-tools && adb connect 127.0.0.1:5555" />
+            <h4>3. Telefonda Yapılması Gereken Ayarlar (İlk Kurulum — Tek Seferlik)</h4>
+            <ol className="guide-list">
+              <li>
+                <strong>Termux Kurulumu:</strong> Google Play sürümü eski olduğu için <strong>F-Droid</strong> veya GitHub Releases üzerinden güncel Termux APK'sını kurun.
+              </li>
+              <li>
+                <strong>Geliştirici Seçeneklerini Açın:</strong> <em>Ayarlar → Telefon Hakkında → Yazılım Bilgileri → Yapım Numarası</em> üzerine <strong>7 kez</strong> dokunun.
+              </li>
+              <li>
+                <strong>Hata Ayıklama (ADB) Açın:</strong> <em>Ayarlar → Geliştirici Seçenekleri</em> içinde <strong>USB Hata Ayıklama</strong> ve (Android 11+ ise) <strong>Kablosuz Hata Ayıklama</strong> seçeneklerini aktif edin.
+              </li>
+              <li>
+                <strong>Pil ve Arka Plan Koruması (Önemli):</strong> Bağlantının uyku modunda kopmaması için <em>Ayarlar → Uygulamalar → Termux → Pil → <strong>Kısıtlanmamış</strong></em> seçin. Samsung cihazlarda <em>Pil → Arka Plan Kullanım Sınırları → Asla uyutulmayan uygulamalar</em> listesine <strong>Termux</strong> ve yöneteceğiniz uygulamayı (ör. <strong>MetaTrader 5</strong>) ekleyin.
+              </li>
+              <li>
+                <strong>Ekran Kilidi:</strong> Uzaktan uyandırma (<code>WAKE</code>) çalışması için kilit türünü <strong>Yok</strong> veya <strong>Kaydır</strong> yapın; <em>Geliştirici Seçenekleri → Şarj olurken uyanık kal</em> seçeneğini açmanız önerilir.
+              </li>
+            </ol>
+
+            <details className="guide" open>
+              <summary>Yerel ADB Bağlantısı Nasıl Yapılır? (Android 11+ Kablosuz / Android 10 USB)</summary>
+              <ol className="guide-list">
+                <li>
+                  <strong>Android 11+ (Bilgisayarsız — Kablosuz Hata Ayıklama):</strong> Termux'u ve <em>Kablosuz Hata Ayıklama</em> ekranını <strong>bölünmüş ekranda (split-screen)</strong> açın. <em>"Eşleme kodu ile cihaz eşle"</em>ye dokunup görünen port ve 6 haneli kodla Termux'ta eşleyin, ardından ana ekrandaki bağlantı portuyla bağlanın:
+                  <CmdBox text="pkg install -y android-tools && adb pair 127.0.0.1:ESLESME_PORTU && adb connect 127.0.0.1:BAGLANTI_PORTU" />
+                </li>
+                <li>
+                  <strong>Android 10 / Sabit 5555 Portu (Tek Seferlik USB):</strong> Telefonu USB ile bilgisayara bağlayıp bilgisayarda <code>adb tcpip 5555</code> çalıştırın. Kabloyu çıkardıktan sonra Termux'ta şu komutu verin:
+                  <CmdBox text="pkg install -y android-tools && adb connect 127.0.0.1:5555" />
+                </li>
+                <li>
+                  <strong>Doğrulama:</strong> Termux'ta <code>adb devices</code> çıktısında cihazın yanında <code>device</code> yazıyorsa telefon hazırdır.
+                </li>
+              </ol>
+            </details>
           </div>
 
           <div className="step">
