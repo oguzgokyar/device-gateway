@@ -26,6 +26,7 @@ from gateway.skills.echo import EchoSkill
 from gateway.skills.mt5 import MT5Skill
 from gateway.skills.registry import SkillRegistry
 from gateway.storage.db import Database
+from gateway.updater import get_current_commit
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -88,7 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "status": "ok",
             "version": __version__,
-            "commit": cfg.app_commit,
+            "commit": get_current_commit(cfg.app_commit),
             "proto": PROTO_VERSION,
             "devices_online": len(hub.list_agents()),
             "skills": skills.names(),

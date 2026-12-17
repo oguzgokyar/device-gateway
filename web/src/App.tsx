@@ -62,10 +62,8 @@ export default function App() {
     version?: string;
     commit?: string;
     github_repo?: string;
-    deploy_webhook_configured?: boolean;
   } | null>(null);
   const [githubRepo, setGithubRepo] = useState("oguzgokyar/device-gateway");
-  const [deployWebhook, setDeployWebhook] = useState("");
   const [updateInfo, setUpdateInfo] = useState<any>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
 
@@ -384,12 +382,12 @@ export default function App() {
     e.preventDefault();
     setErr("");
     try {
-      const payload: Record<string, string> = { github_repo: githubRepo.trim() };
-      if (deployWebhook.trim()) payload.deploy_webhook_url = deployWebhook.trim();
-      const s = await api<any>("/admin/settings", { method: "PUT", body: JSON.stringify(payload) });
+      const s = await api<any>("/admin/settings", {
+        method: "PUT",
+        body: JSON.stringify({ github_repo: githubRepo.trim() }),
+      });
       setSysSettings(s);
-      setDeployWebhook("");
-      setInfo("Güncelleme ayarları kaydedildi.");
+      setInfo("GitHub repo ayarı kaydedildi.");
     } catch (ex: any) {
       setErr(ex.message);
     }
@@ -407,13 +405,17 @@ export default function App() {
     }
   };
 
-  const triggerUpdate = async () => {
-    if (!window.confirm("VPS üzerinde GitHub'daki son sürüm çekilip uygulama yeniden başlatılacak. Devam edilsin mi?")) return;
+  const applyUpdate = async (force = false) => {
+    if (!window.confirm("GitHub'daki güncel sürüm indirilip mevcut dosyalar yenileriyle değiştirilecek ve uygulama yeniden başlatılacak. Devam edilsin mi?")) return;
     setErr("");
     setUpdateBusy(true);
     try {
-      const r = await api<any>("/admin/update/trigger", { method: "POST" });
-      setInfo(r.message || "Güncelleme başlatıldı.");
+      const r = await api<any>(`/admin/update/apply?force=${force ? "true" : "false"}`, { method: "POST" });
+      setInfo(r.message || "Güncelleme tamamlandı.");
+      setUpdateInfo(r);
+      if (r.updated) {
+        setTimeout(() => window.location.reload(), 4000);
+      }
     } catch (ex: any) {
       setErr(ex.message);
     } finally {
@@ -1024,49 +1026,38 @@ export default function App() {
 
           <div className="card">
             <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-              <h3 style={{ margin: 0 }}>Uygulama Güncelleme (GitHub → VPS)</h3>
+              <h3 style={{ margin: 0 }}>Uygulama Güncelleme (Doğrudan GitHub)</h3>
               <span className="mono muted">
                 Sürüm: v{sysSettings?.version || "0.0.1"} ({sysSettings?.commit || "dev"})
               </span>
             </div>
             <p className="page-desc">
-              GitHub'daki güncel sürümü kontrol edin ve Coolify / VPS Deploy Webhook üzerinden tek tıkla güncelleyin.
+              Webhook gerekmeden doğrudan GitHub'daki son sürümü karşılaştırır; farklıysa eski dosyaları silip güncel paketi indirir ve uygulamayı yeniden başlatır.
             </p>
 
             <form onSubmit={saveUpdateSettings} style={{ marginBottom: 14 }}>
-              <div className="row" style={{ marginBottom: 8 }}>
+              <div className="row">
                 <input
-                  style={{ maxWidth: 260 }}
+                  style={{ maxWidth: 280 }}
                   value={githubRepo}
                   onChange={(e) => setGithubRepo(e.target.value)}
                   placeholder="kullanici/repo"
                   title="GitHub Repo"
                 />
-                <input
-                  style={{ maxWidth: 420 }}
-                  value={deployWebhook}
-                  onChange={(e) => setDeployWebhook(e.target.value)}
-                  placeholder={sysSettings?.deploy_webhook_configured ? "Deploy Webhook kayıtlı (değiştirmek için yenisini yazın)" : "Coolify / VPS Deploy Webhook URL (https://...)"}
-                />
-                <button type="submit">Kaydet</button>
+                <button type="submit">Repo Kaydet</button>
               </div>
             </form>
 
             <div className="row" style={{ marginBottom: 12 }}>
               <button disabled={updateBusy} onClick={checkUpdate}>
-                {updateBusy ? "Kontrol ediliyor..." : "Güncellemeyi Kontrol Et"}
+                {updateBusy ? "İşleniyor..." : "Güncellemeyi Kontrol Et"}
               </button>
-              <button
-                className="primary"
-                disabled={updateBusy || !sysSettings?.deploy_webhook_configured}
-                onClick={triggerUpdate}
-                title={sysSettings?.deploy_webhook_configured ? "VPS'te yeni sürümü çek ve yeniden başlat" : "Önce Deploy Webhook URL kaydedin"}
-              >
-                VPS'te Şimdi Güncelle
+              <button className="primary" disabled={updateBusy} onClick={() => applyUpdate(false)}>
+                GitHub'dan Şimdi Güncelle
               </button>
-              <span className={`badge ${sysSettings?.deploy_webhook_configured ? "on" : "off"}`}>
-                {sysSettings?.deploy_webhook_configured ? "Webhook Hazır" : "Webhook Tanımlı Değil"}
-              </span>
+              <button disabled={updateBusy} onClick={() => applyUpdate(true)} title="Aynı sürüm olsa bile GitHub'daki paketi yeniden indirir">
+                Zorla Yenile
+              </button>
             </div>
 
             {updateInfo && (
@@ -1086,11 +1077,6 @@ export default function App() {
                 {updateInfo.note && <div className="warn">{updateInfo.note}</div>}
               </div>
             )}
-
-            <div className="muted" style={{ fontSize: 12 }}>
-              Coolify kullanmıyorsanız VPS SSH üzerinden tek komutla güncelleme:
-            </div>
-            <CmdBox text="cd ~/device-gateway && ./scripts/update-vps.sh" />
           </div>
         </>
       )}
