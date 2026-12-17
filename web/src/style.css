@@ -43,3 +43,8 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; }
 .screen-img { max-height: 70vh; border: 1px solid var(--border); border-radius: 8px; cursor: crosshair; }
 .muted { color: var(--muted); }
 .err { color: #fca5a5; margin-top: 8px; }
+.step { border-left: 2px solid var(--border); padding-left: 12px; margin-bottom: 14px; }
+.step h4 { margin: 0 0 6px 0; font-size: 13px; color: #93c5fd; }
+.cmd-box { display: flex; gap: 8px; align-items: center; background: #0b0d11; border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin-top: 6px; }
+.cmd-box pre { margin: 0; overflow-x: auto; flex: 1; }
+.warn { color: #fbbf24; font-size: 12px; margin-top: 6px; }

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 
-type Tab = "devices" | "screen" | "profiles" | "audit";
+type Tab = "devices" | "setup" | "screen" | "profiles" | "audit";
 
 async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -15,6 +15,21 @@ async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
   return res.json();
 }
 
+function CmdBox({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    await navigator.clipboard.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+  return (
+    <div className="cmd-box">
+      <pre className="mono">{text}</pre>
+      <button type="button" onClick={copy}>{copied ? "Kopyalandı" : "Kopyala"}</button>
+    </div>
+  );
+}
+
 export default function App() {
   const [auth, setAuth] = useState<{ configured: boolean; authenticated: boolean } | null>(null);
   const [password, setPassword] = useState("");
@@ -24,7 +39,8 @@ export default function App() {
   const [devices, setDevices] = useState<any[]>([]);
   const [newSerial, setNewSerial] = useState("");
   const [newModel, setNewModel] = useState("Galaxy-A11");
-  const [installCmd, setInstallCmd] = useState("");
+  const [publicUrl, setPublicUrl] = useState(() => window.location.origin);
+  const [setupDevice, setSetupDevice] = useState<{ serial: string; token: string } | null>(null);
 
   const [selected, setSelected] = useState("");
   const [shotUrl, setShotUrl] = useState("");
@@ -77,12 +93,15 @@ export default function App() {
     e.preventDefault();
     setErr("");
     try {
+      const serial = newSerial.trim();
       const r = await api<any>("/admin/devices", {
         method: "POST",
-        body: JSON.stringify({ serial: newSerial.trim(), model: newModel.trim() || "Android" }),
+        body: JSON.stringify({ serial, model: newModel.trim() || "Android" }),
       });
-      setInstallCmd(r.install_command);
+      setSetupDevice({ serial, token: r.token });
+      setSelected(serial);
       setNewSerial("");
+      setTab("setup");
       await loadDevices();
     } catch (ex: any) {
       setErr(ex.message);
@@ -90,13 +109,21 @@ export default function App() {
   };
 
   const rotateToken = async (serial: string) => {
-    const r = await api<any>(`/admin/devices/${serial}/rotate-token`, { method: "POST" });
-    setInstallCmd(r.install_command);
-    await loadDevices();
+    setErr("");
+    try {
+      const r = await api<any>(`/admin/devices/${serial}/rotate-token`, { method: "POST" });
+      setSetupDevice({ serial, token: r.token });
+      setSelected(serial);
+      setTab("setup");
+      await loadDevices();
+    } catch (ex: any) {
+      setErr(ex.message);
+    }
   };
 
   const removeDevice = async (serial: string) => {
     await api(`/admin/devices/${serial}`, { method: "DELETE" });
+    if (setupDevice?.serial === serial) setSetupDevice(null);
     await loadDevices();
   };
 
@@ -181,14 +208,29 @@ export default function App() {
     );
   }
 
+  const cleanBase = publicUrl.trim().replace(/\/+$/, "");
+  const isLocalhost = cleanBase.includes("127.0.0.1") || cleanBase.includes("localhost");
+  const installCmd = setupDevice
+    ? `curl -sSL '${cleanBase}/admin/agent/install.sh?device=${encodeURIComponent(setupDevice.serial)}&token=${encodeURIComponent(setupDevice.token)}' | bash`
+    : "";
+  const setupStatus = setupDevice ? devices.find((d) => d.serial === setupDevice.serial) : null;
+
   return (
     <div className="wrap">
       <header>
         <strong>Cihaz Köprüsü</strong>
         <nav>
-          {(["devices", "screen", "profiles", "audit"] as Tab[]).map((t) => (
+          {(["devices", "setup", "screen", "profiles", "audit"] as Tab[]).map((t) => (
             <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
-              {t === "devices" ? "Cihazlar" : t === "screen" ? "Canlı Ekran" : t === "profiles" ? "Profiller" : "Denetim"}
+              {t === "devices"
+                ? "Cihazlar"
+                : t === "setup"
+                  ? "Cihaz Kurulumu"
+                  : t === "screen"
+                    ? "Canlı Ekran"
+                    : t === "profiles"
+                      ? "Profiller"
+                      : "Denetim"}
             </button>
           ))}
           <button
@@ -206,19 +248,12 @@ export default function App() {
 
       {tab === "devices" && (
         <>
-          <div className="card">
-            <form className="row" onSubmit={addDevice}>
-              <input style={{ maxWidth: 200 }} placeholder="serial (ör. galaxy_a11)" value={newSerial} onChange={(e) => setNewSerial(e.target.value)} required />
-              <input style={{ maxWidth: 200 }} placeholder="model" value={newModel} onChange={(e) => setNewModel(e.target.value)} />
-              <button className="primary" type="submit">Cihaz Ekle</button>
-              <button type="button" onClick={loadDevices}>Yenile</button>
-            </form>
-            {installCmd && (
-              <div style={{ marginTop: 10 }}>
-                <div className="muted">Tek-satır Termux kurulum komutu (yalnızca bir kez gösterilir):</div>
-                <pre className="mono" style={{ overflowX: "auto", padding: 8, background: "#0b0d11", borderRadius: 6 }}>{installCmd}</pre>
-              </div>
-            )}
+          <div className="card row" style={{ justifyContent: "space-between" }}>
+            <span className="muted">Kayıtlı cihazlar ({devices.length})</span>
+            <div className="row">
+              <button className="primary" onClick={() => setTab("setup")}>+ Yeni Cihaz Kur</button>
+              <button onClick={loadDevices}>Yenile</button>
+            </div>
           </div>
 
           <div className="card">
@@ -227,25 +262,101 @@ export default function App() {
                 <tr><th>Serial</th><th>Model</th><th>Durum</th><th>Pil</th><th>Ajan</th><th>Son Görülme</th><th>İşlem</th></tr>
               </thead>
               <tbody>
-                {devices.map((d) => (
-                  <tr key={d.serial}>
-                    <td className="mono">{d.serial}</td>
-                    <td>{d.model}</td>
-                    <td><span className={`badge ${d.online ? "on" : "off"}`}>{d.online ? "online" : "offline"}</span></td>
-                    <td>{d.battery != null ? `%${d.battery}` : "—"}</td>
-                    <td className="mono">{d.agent_version || "—"}</td>
-                    <td className="mono muted">{d.last_seen || "—"}</td>
-                    <td className="row">
-                      <button onClick={() => { setSelected(d.serial); setTab("screen"); }}>Ekran</button>
-                      <button onClick={() => rotateToken(d.serial)}>Token Yenile</button>
-                      <button className="danger" onClick={() => removeDevice(d.serial)}>Sil</button>
-                    </td>
-                  </tr>
-                ))}
+                {devices.length === 0 ? (
+                  <tr><td colSpan={7} className="muted">Henüz cihaz yok. "Yeni Cihaz Kur" ile ilk telefonunuzu ekleyin.</td></tr>
+                ) : (
+                  devices.map((d) => (
+                    <tr key={d.serial}>
+                      <td className="mono">{d.serial}</td>
+                      <td>{d.model}</td>
+                      <td><span className={`badge ${d.online ? "on" : "off"}`}>{d.online ? "online" : "offline"}</span></td>
+                      <td>{d.battery != null ? `%${d.battery}` : "—"}</td>
+                      <td className="mono">{d.agent_version || "—"}</td>
+                      <td className="mono muted">{d.last_seen || "—"}</td>
+                      <td className="row">
+                        <button onClick={() => { setSelected(d.serial); setTab("screen"); }}>Ekran</button>
+                        <button onClick={() => rotateToken(d.serial)}>Kurulum / Token</button>
+                        <button className="danger" onClick={() => removeDevice(d.serial)}>Sil</button>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
         </>
+      )}
+
+      {tab === "setup" && (
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>Android Cihaz Kurulumu (Termux + ADB)</h3>
+
+          <div className="step">
+            <h4>1. Cihaz Kaydı Oluştur</h4>
+            <form className="row" onSubmit={addDevice}>
+              <input style={{ maxWidth: 200 }} placeholder="serial (ör. galaxy_a11)" value={newSerial} onChange={(e) => setNewSerial(e.target.value)} required />
+              <input style={{ maxWidth: 200 }} placeholder="model (ör. Galaxy-A11)" value={newModel} onChange={(e) => setNewModel(e.target.value)} />
+              <button className="primary" type="submit">Cihaz Ekle & Komut Üret</button>
+            </form>
+            <div className="muted" style={{ marginTop: 6, fontSize: 12 }}>
+              Mevcut bir cihazı yeniden kurmak için Cihazlar sekmesinden "Kurulum / Token" butonunu kullanabilirsiniz.
+            </div>
+          </div>
+
+          <div className="step">
+            <h4>2. Telefonun Erişeceği Sunucu Adresi</h4>
+            <input style={{ maxWidth: 420 }} value={publicUrl} onChange={(e) => setPublicUrl(e.target.value)} placeholder="https://cihaz.atolyehanem.com" />
+            {isLocalhost && (
+              <div className="warn">
+                Uyarı: Telefon 127.0.0.1 adresine erişemez. Aynı Wi-Fi'daki bilgisayar IP'sini (ör. http://192.168.1.50:8600) veya Cloudflare Tunnel / alan adınızı yazın.
+              </div>
+            )}
+          </div>
+
+          <div className="step">
+            <h4>3. Telefonda Hazırlık (Termux + Kablosuz Hata Ayıklama)</h4>
+            <div className="muted" style={{ fontSize: 13 }}>
+              1) Telefona <strong>Termux</strong> (F-Droid sürümü) kurun.<br />
+              2) <strong>Geliştirici Seçenekleri → Kablosuz Hata Ayıklama</strong> açın ve yerel ADB'yi bağlayın:
+            </div>
+            <CmdBox text="pkg install -y android-tools && adb connect 127.0.0.1:5555" />
+          </div>
+
+          <div className="step">
+            <h4>4. Tek-Satır Kurulum Komutu (Termux'a Yapıştırın)</h4>
+            {setupDevice ? (
+              <>
+                <div className="muted" style={{ fontSize: 12 }}>
+                  Cihaz: <strong className="mono">{setupDevice.serial}</strong> (Token güvenliği nedeniyle bu komut yalnızca bu ekranda gösterilir)
+                </div>
+                <CmdBox text={installCmd} />
+                <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>
+                  İleride ajanı arka planda tekrar başlatmak için:
+                </div>
+                <CmdBox text="cd ~/dg_agent && nohup ./start.sh > agent.log 2>&1 &" />
+              </>
+            ) : (
+              <div className="muted">Önce 1. adımdan yeni cihaz ekleyin veya mevcut bir cihaz için "Kurulum / Token" butonuna tıklayın.</div>
+            )}
+          </div>
+
+          {setupDevice && (
+            <div className="step" style={{ marginBottom: 0 }}>
+              <h4>5. Bağlantı Doğrulama</h4>
+              <div className="row">
+                <span className={`badge ${setupStatus?.online ? "on" : "off"}`}>
+                  {setupStatus?.online ? `Bağlandı (pil: ${setupStatus.battery ?? "?"}%)` : "Bağlantı bekleniyor..."}
+                </span>
+                <button onClick={loadDevices}>Bağlantıyı Kontrol Et</button>
+                {setupStatus?.online && (
+                  <button className="primary" onClick={() => { setSelected(setupDevice.serial); setTab("screen"); }}>
+                    Canlı Ekrana Git
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       )}
 
       {tab === "screen" && (
