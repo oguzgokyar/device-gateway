@@ -238,6 +238,36 @@ async def admin_send_command(
     return {"ok": True, "data": data}
 
 
+@router.post("/devices/{serial}/diagnostic")
+async def admin_run_diagnostic(
+    serial: str,
+    request: Request,
+    dry_run: bool = False,
+    _admin: str = Depends(require_admin),
+) -> dict[str, Any]:
+    """Panelden tek tıkla 8 adımlı emirsiz MT5 deneme testi."""
+    from gateway.skills.base import DeviceContext
+
+    skill = request.app.state.skills.get("mt5")
+    if skill is None:
+        raise HTTPException(status_code=404, detail={"code": "skill_not_found", "message": "MT5 becerisi yüklü değil"})
+    drv = DeviceDriver(request.app.state.hub, request.app.state.db, serial, actor="admin")
+    ctx = DeviceContext(
+        device_serial=serial,
+        skill_name="mt5",
+        client_id="admin",
+        task_id="diag-admin",
+        driver=drv,
+        db=request.app.state.db,
+        dry_run=dry_run,
+        kill_switch_check=lambda _cid: request.app.state.db.get_setting("global_kill_switch", "0") == "1",
+    )
+    _, _, parsed = request.app.state.skills.validate("mt5", "diagnostic", {})
+    res = await skill.run(ctx, "diagnostic", parsed)
+    record_audit(request.app.state.db, "admin", "mt5.diagnostic", device_serial=serial, ok=res.ok)
+    return {"ok": res.ok, **res.data}
+
+
 # ---- Profiles (device_serial + skill_name) ----
 
 @router.get("/profiles")

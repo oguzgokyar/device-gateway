@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 
-type Tab = "devices" | "setup" | "screen" | "profiles" | "audit" | "settings";
+type Tab = "devices" | "setup" | "screen" | "accounts" | "clients" | "audit" | "settings";
 
 async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -25,49 +25,96 @@ function CmdBox({ text }: { text: string }) {
   return (
     <div className="cmd-box">
       <pre className="mono">{text}</pre>
-      <button type="button" onClick={copy}>{copied ? "Kopyalandı" : "Kopyala"}</button>
+      <button type="button" onClick={copy}>{copied ? "Kopyalandı ✓" : "Kopyala"}</button>
     </div>
   );
 }
+
+const CALIBRATION_PRESETS: Record<string, { key: string; label: string }[]> = {
+  mt5: [
+    { key: "lot_input", label: "Lot Miktarı Kutusu" },
+    { key: "buy_btn", label: "BUY (Al) Butonu" },
+    { key: "sell_btn", label: "SELL (Sat) Butonu" },
+    { key: "quotes_tab", label: "Fiyatlar (Quotes) Sekmesi" },
+    { key: "trade_tab", label: "İşlem (Trade) Sekmesi" },
+  ],
+};
 
 export default function App() {
   const [auth, setAuth] = useState<{ configured: boolean; authenticated: boolean } | null>(null);
   const [password, setPassword] = useState("");
   const [err, setErr] = useState("");
+  const [info, setInfo] = useState("");
   const [tab, setTab] = useState<Tab>("devices");
 
   const [devices, setDevices] = useState<any[]>([]);
+  const [accounts, setAccounts] = useState<any[]>([]);
+  const [clients, setClients] = useState<any[]>([]);
+  const [profiles, setProfiles] = useState<any[]>([]);
+  const [audit, setAudit] = useState<any[]>([]);
+  const [sysSettings, setSysSettings] = useState<{
+    public_url: string;
+    ws_url: string;
+    global_kill_switch: boolean;
+    allow_live_orders: boolean;
+    skills: string[];
+  } | null>(null);
+
+  // Kurulum
   const [newSerial, setNewSerial] = useState("");
   const [newModel, setNewModel] = useState("Galaxy-A11");
   const [publicUrl, setPublicUrl] = useState(() => window.location.origin);
-  const [sysSettings, setSysSettings] = useState<{ public_url: string; ws_url: string; global_kill_switch: boolean; allow_live_orders: boolean; skills: string[] } | null>(null);
-  const [savedMsg, setSavedMsg] = useState("");
   const [setupDevice, setSetupDevice] = useState<{ serial: string; token: string } | null>(null);
 
+  // Ekran & Kalibrasyon
   const [selected, setSelected] = useState("");
   const [shotUrl, setShotUrl] = useState("");
-  const [profiles, setProfiles] = useState<any[]>([]);
-  const [profSkill, setProfSkill] = useState("mt5");
+  const [screenMode, setScreenMode] = useState<"control" | "calibrate">("control");
+  const [typeText, setTypeText] = useState("");
+  const [calSkill, setCalSkill] = useState("mt5");
+  const [calKey, setCalKey] = useState("lot_input");
+  const [customCalKey, setCustomCalKey] = useState("");
   const [profJson, setProfJson] = useState("{}");
-  const [audit, setAudit] = useState<any[]>([]);
 
-  const loadAuth = async () => {
-    const s = await api<{ configured: boolean; authenticated: boolean }>("/admin/auth/status");
-    setAuth(s);
-  };
+  // Hesap & Diagnostic
+  const [accLabel, setAccLabel] = useState("MT5 Demo");
+  const [accLogin, setAccLogin] = useState("");
+  const [accServer, setAccServer] = useState("");
+  const [accMaxLot, setAccMaxLot] = useState("0.10");
+  const [accDailyMax, setAccDailyMax] = useState("10");
+  const [diagResult, setDiagResult] = useState<any>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
 
+  // İstemci Projeler & API
+  const [cliName, setCliName] = useState("");
+  const [cliWebhook, setCliWebhook] = useState("");
+  const [cliScopes, setCliScopes] = useState<string[]>(["devices:view", "devices:control", "tasks:echo", "tasks:mt5"]);
+  const [createdKey, setCreatedKey] = useState<{ name: string; api_key: string } | null>(null);
+
+  const loadAuth = async () => setAuth(await api("/admin/auth/status"));
   const loadDevices = async () => {
     const list = await api<any[]>("/admin/devices");
     setDevices(list);
     if (!selected && list.length > 0) setSelected(list[0].serial);
   };
-
-  const loadProfiles = async () => setProfiles(await api<any[]>("/admin/profiles"));
-  const loadAudit = async () => setAudit(await api<any[]>("/admin/audit?limit=100"));
   const loadSettings = async () => {
     const s = await api<any>("/admin/settings");
     setSysSettings(s);
     setPublicUrl(s.public_url);
+  };
+  const loadAccounts = async () => setAccounts(await api<any[]>("/admin/accounts"));
+  const loadClients = async () => setClients(await api<any[]>("/admin/clients"));
+  const loadProfiles = async () => setProfiles(await api<any[]>("/admin/profiles"));
+  const loadAudit = async () => setAudit(await api<any[]>("/admin/audit?limit=100"));
+
+  const loadAllOverview = async () => {
+    await Promise.all([
+      loadDevices().catch(() => {}),
+      loadSettings().catch(() => {}),
+      loadAccounts().catch(() => {}),
+      loadClients().catch(() => {}),
+      loadProfiles().catch(() => {}),
+    ]);
   };
 
   useEffect(() => {
@@ -76,42 +123,17 @@ export default function App() {
 
   useEffect(() => {
     if (!auth?.authenticated) return;
-    loadDevices().catch(() => {});
-    loadSettings().catch(() => {});
-    if (tab === "profiles") loadProfiles().catch(() => {});
+    setErr("");
+    setInfo("");
+    loadAllOverview();
     if (tab === "audit") loadAudit().catch(() => {});
   }, [auth?.authenticated, tab]);
 
-  const savePublicUrl = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErr("");
-    setSavedMsg("");
-    try {
-      const s = await api<any>("/admin/settings", {
-        method: "PUT",
-        body: JSON.stringify({ public_url: publicUrl.trim() }),
-      });
-      setSysSettings(s);
-      setPublicUrl(s.public_url);
-      setSavedMsg("Ayar kaydedildi. Tüm kurulum betikleri ve WS adresleri güncellendi.");
-    } catch (ex: any) {
-      setErr(ex.message);
-    }
-  };
-
-  const toggleKillSwitch = async () => {
-    if (!sysSettings) return;
-    setErr("");
-    try {
-      await api("/admin/kill-switch", {
-        method: "POST",
-        body: JSON.stringify({ active: !sysSettings.global_kill_switch }),
-      });
-      await loadSettings();
-    } catch (ex: any) {
-      setErr(ex.message);
-    }
-  };
+  // Seçili (device, skill) profilini JSON editörüne yansıt
+  useEffect(() => {
+    const p = profiles.find((x) => x.device_serial === selected && x.skill_name === calSkill);
+    setProfJson(JSON.stringify(p ? p.data : { coords: {} }, null, 2));
+  }, [selected, calSkill, profiles]);
 
   const submitAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -141,6 +163,7 @@ export default function App() {
       setSelected(serial);
       setNewSerial("");
       setTab("setup");
+      setInfo(`'${serial}' eklendi. Aşağıdaki tek-satır komutu telefonda Termux'a yapıştırın.`);
       await loadDevices();
     } catch (ex: any) {
       setErr(ex.message);
@@ -154,6 +177,7 @@ export default function App() {
       setSetupDevice({ serial, token: r.token });
       setSelected(serial);
       setTab("setup");
+      setInfo(`'${serial}' için yeni token üretildi.`);
       await loadDevices();
     } catch (ex: any) {
       setErr(ex.message);
@@ -161,6 +185,7 @@ export default function App() {
   };
 
   const removeDevice = async (serial: string) => {
+    if (!window.confirm(`'${serial}' cihazını silmek istediğinize emin misiniz?`)) return;
     await api(`/admin/devices/${serial}`, { method: "DELETE" });
     if (setupDevice?.serial === serial) setSetupDevice(null);
     await loadDevices();
@@ -171,7 +196,7 @@ export default function App() {
     setErr("");
     const res = await fetch(`/admin/devices/${selected}/screenshot?t=${Date.now()}`, { credentials: "include" });
     if (!res.ok) {
-      setErr("Ekran görüntüsü alınamadı (cihaz çevrimdışı olabilir)");
+      setErr("Ekran görüntüsü alınamadı. Telefonun çevrimiçi (online) olduğundan emin olun.");
       return;
     }
     const blob = await res.blob();
@@ -187,6 +212,7 @@ export default function App() {
         method: "POST",
         body: JSON.stringify({ action, params }),
       });
+      setInfo(`Komut gönderildi: ${action}`);
     } catch (ex: any) {
       setErr(ex.message);
     }
@@ -197,47 +223,170 @@ export default function App() {
     const rect = img.getBoundingClientRect();
     const x = Math.round(((e.clientX - rect.left) / rect.width) * (img.naturalWidth || 720));
     const y = Math.round(((e.clientY - rect.top) / rect.height) * (img.naturalHeight || 1560));
+
+    if (screenMode === "calibrate") {
+      const targetKey = (calKey === "__custom__" ? customCalKey : calKey).trim();
+      if (!targetKey) {
+        setErr("Lütfen kaydedilecek buton adını yazın.");
+        return;
+      }
+      const existing = profiles.find((p) => p.device_serial === selected && p.skill_name === calSkill)?.data || {};
+      const nextData = {
+        ...existing,
+        coords: { ...(existing.coords || {}), [targetKey]: { x, y } },
+      };
+      await api(`/admin/profiles/${selected}/${calSkill}`, {
+        method: "PUT",
+        body: JSON.stringify({ data: nextData }),
+      });
+      await loadProfiles();
+      setInfo(`Kalibre edildi: ${calSkill}.${targetKey} = (${x}, ${y})`);
+      return;
+    }
+
     await sendCmd("TAP", { x, y });
     setTimeout(() => refreshShot().catch(() => {}), 350);
   };
 
-  const saveProfile = async (e: React.FormEvent) => {
+  const saveProfileJson = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selected) return;
     setErr("");
     try {
       const parsed = JSON.parse(profJson);
-      await api(`/admin/profiles/${selected}/${profSkill.trim()}`, {
+      await api(`/admin/profiles/${selected}/${calSkill.trim()}`, {
         method: "PUT",
         body: JSON.stringify({ data: parsed }),
       });
       await loadProfiles();
+      setInfo("Profil JSON kaydedildi.");
+    } catch (ex: any) {
+      setErr("Geçersiz JSON: " + ex.message);
+    }
+  };
+
+  const addAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected) {
+      setErr("Önce bir cihaz ekleyin.");
+      return;
+    }
+    setErr("");
+    try {
+      await api("/admin/accounts", {
+        method: "POST",
+        body: JSON.stringify({
+          device_serial: selected,
+          label: accLabel.trim() || "MT5 Hesap",
+          login: accLogin.trim(),
+          server: accServer.trim(),
+          max_lot: parseFloat(accMaxLot) || 0.1,
+          daily_max_orders: parseInt(accDailyMax, 10) || 10,
+        }),
+      });
+      setAccLogin("");
+      await loadAccounts();
+      setInfo("MT5 hesabı ve güvenlik limitleri kaydedildi.");
     } catch (ex: any) {
       setErr(ex.message);
     }
+  };
+
+  const removeAccount = async (id: string) => {
+    if (!window.confirm("Bu hesabı silmek istediğinize emin misiniz?")) return;
+    await api(`/admin/accounts/${id}`, { method: "DELETE" });
+    await loadAccounts();
+  };
+
+  const runDiagnostic = async (dryRun: boolean) => {
+    if (!selected) return;
+    setErr("");
+    setDiagLoading(true);
+    try {
+      const r = await api(`/admin/devices/${selected}/diagnostic?dry_run=${dryRun ? "true" : "false"}`, { method: "POST" });
+      setDiagResult(r);
+    } catch (ex: any) {
+      setErr(ex.message);
+    } finally {
+      setDiagLoading(false);
+    }
+  };
+
+  const toggleScope = (sc: string) => {
+    setCliScopes((prev) => (prev.includes(sc) ? prev.filter((x) => x !== sc) : [...prev, sc]));
+  };
+
+  const addClient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr("");
+    try {
+      const r = await api<any>("/admin/clients", {
+        method: "POST",
+        body: JSON.stringify({
+          name: cliName.trim(),
+          scopes: cliScopes,
+          allowed_devices: ["*"],
+          webhook_url: cliWebhook.trim(),
+        }),
+      });
+      setCreatedKey({ name: r.client.name, api_key: r.api_key });
+      setCliName("");
+      setCliWebhook("");
+      await loadClients();
+      setInfo(`'${r.client.name}' projesi için API anahtarı oluşturuldu.`);
+    } catch (ex: any) {
+      setErr(ex.message);
+    }
+  };
+
+  const removeClient = async (id: string, name: string) => {
+    if (!window.confirm(`'${name}' projesinin API erişimini iptal etmek istediğinize emin misiniz?`)) return;
+    await api(`/admin/clients/${id}`, { method: "DELETE" });
+    await loadClients();
+  };
+
+  const savePublicUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr("");
+    try {
+      const s = await api<any>("/admin/settings", {
+        method: "PUT",
+        body: JSON.stringify({ public_url: publicUrl.trim() }),
+      });
+      setSysSettings(s);
+      setPublicUrl(s.public_url);
+      setInfo("URL kaydedildi. Tüm kurulum betikleri ve WSS adresleri güncellendi.");
+    } catch (ex: any) {
+      setErr(ex.message);
+    }
+  };
+
+  const toggleKillSwitch = async () => {
+    if (!sysSettings) return;
+    await api("/admin/kill-switch", {
+      method: "POST",
+      body: JSON.stringify({ active: !sysSettings.global_kill_switch }),
+    });
+    await loadSettings();
   };
 
   if (!auth) return <div className="wrap muted">Yükleniyor...</div>;
 
   if (!auth.authenticated) {
     return (
-      <div className="wrap" style={{ maxWidth: 400, marginTop: 80 }}>
+      <div className="wrap" style={{ maxWidth: 420, marginTop: 80 }}>
         <div className="card">
           <h2 style={{ marginTop: 0 }}>Cihaz Köprüsü</h2>
           <p className="muted">
-            {auth.configured ? "Yönetici parolası ile giriş yapın." : "İlk kurulum: yönetici parolası belirleyin (en az 8 karakter)."}
+            {auth.configured
+              ? "Yönetici parolası ile giriş yapın."
+              : "Hoş geldiniz! İlk kurulum için bir yönetici parolası belirleyin (en az 8 karakter)."}
           </p>
           <form onSubmit={submitAuth}>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Parola"
-              autoFocus
-            />
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Parola" autoFocus />
             <div style={{ marginTop: 10 }}>
               <button className="primary" type="submit" style={{ width: "100%" }}>
-                {auth.configured ? "Giriş Yap" : "Parolayı Kaydet"}
+                {auth.configured ? "Giriş Yap" : "Parolayı Kaydet ve Başla"}
               </button>
             </div>
             {err && <div className="err">{err}</div>}
@@ -247,31 +396,36 @@ export default function App() {
     );
   }
 
-  const cleanBase = publicUrl.trim().replace(/\/+$/, "");
+  const cleanBase = (sysSettings?.public_url || publicUrl).trim().replace(/\/+$/, "");
   const isLocalhost = cleanBase.includes("127.0.0.1") || cleanBase.includes("localhost");
   const installCmd = setupDevice
     ? `curl -sSL '${cleanBase}/admin/agent/install.sh?device=${encodeURIComponent(setupDevice.serial)}&token=${encodeURIComponent(setupDevice.token)}' | bash`
     : "";
   const setupStatus = setupDevice ? devices.find((d) => d.serial === setupDevice.serial) : null;
+  const anyOnline = devices.some((d) => d.online);
+  const currentCoords = profiles.find((p) => p.device_serial === selected && p.skill_name === calSkill)?.data?.coords || {};
+
+  const navItems: { id: Tab; label: string }[] = [
+    { id: "devices", label: "Cihazlar" },
+    { id: "setup", label: "Cihaz Kurulumu" },
+    { id: "screen", label: "Ekran & Kalibrasyon" },
+    { id: "accounts", label: "Hesaplar & Test" },
+    { id: "clients", label: "Projeler & API" },
+    { id: "audit", label: "Denetim" },
+    { id: "settings", label: "Ayarlar" },
+  ];
 
   return (
     <div className="wrap">
       <header>
-        <strong>Cihaz Köprüsü</strong>
+        <div className="row">
+          <strong>Cihaz Köprüsü</strong>
+          {sysSettings?.global_kill_switch && <span className="badge err">ACİL DURDURMA AKTİF</span>}
+        </div>
         <nav>
-          {(["devices", "setup", "screen", "profiles", "audit", "settings"] as Tab[]).map((t) => (
-            <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
-              {t === "devices"
-                ? "Cihazlar"
-                : t === "setup"
-                  ? "Cihaz Kurulumu"
-                  : t === "screen"
-                    ? "Canlı Ekran"
-                    : t === "profiles"
-                      ? "Profiller"
-                      : t === "audit"
-                        ? "Denetim"
-                        : "Ayarlar"}
+          {navItems.map((t) => (
+            <button key={t.id} className={tab === t.id ? "active" : ""} onClick={() => setTab(t.id)}>
+              {t.label}
             </button>
           ))}
           <button
@@ -285,26 +439,52 @@ export default function App() {
         </nav>
       </header>
 
-      {err && <div className="card err">{err}</div>}
+      {err && <div className="card err" style={{ marginTop: 0 }}>{err}</div>}
+      {info && <div className="card ok-msg" style={{ marginTop: 0 }}>{info}</div>}
 
+      {/* ---- 1. CİHAZLAR & BAŞLANGIÇ KONTROL LİSTESİ ---- */}
       {tab === "devices" && (
         <>
-          <div className="card row" style={{ justifyContent: "space-between" }}>
-            <span className="muted">Kayıtlı cihazlar ({devices.length})</span>
-            <div className="row">
-              <button className="primary" onClick={() => setTab("setup")}>+ Yeni Cihaz Kur</button>
-              <button onClick={loadDevices}>Yenile</button>
+          <div className="card">
+            <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+              <strong>Hızlı Başlangıç Kontrol Listesi</strong>
+              <span className="muted" style={{ fontSize: 12 }}>Eksik bir adıma tıklayarak doğrudan o ekrana geçebilirsiniz.</span>
+            </div>
+            <div className="checklist">
+              <div className={`check-item ${!isLocalhost ? "done" : ""}`} onClick={() => setTab("settings")}>
+                <span>{!isLocalhost ? "✅" : "1️⃣"}</span>
+                <div><strong>Sunucu Adresi</strong><div className="muted" style={{ fontSize: 11 }}>{isLocalhost ? "VPS / IP girin" : cleanBase}</div></div>
+              </div>
+              <div className={`check-item ${anyOnline ? "done" : ""}`} onClick={() => setTab("setup")}>
+                <span>{anyOnline ? "✅" : "2️⃣"}</span>
+                <div><strong>Telefon Bağlantısı</strong><div className="muted" style={{ fontSize: 11 }}>{anyOnline ? "Çevrimiçi telefon hazır" : "Cihaz ekle ve bağla"}</div></div>
+              </div>
+              <div className={`check-item ${accounts.length > 0 ? "done" : ""}`} onClick={() => setTab("accounts")}>
+                <span>{accounts.length > 0 ? "✅" : "3️⃣"}</span>
+                <div><strong>MT5 Hesabı & Limit</strong><div className="muted" style={{ fontSize: 11 }}>{accounts.length > 0 ? `${accounts.length} hesap kayıtlı` : "Hesap & maks. lot tanımla"}</div></div>
+              </div>
+              <div className={`check-item ${clients.length > 0 ? "done" : ""}`} onClick={() => setTab("clients")}>
+                <span>{clients.length > 0 ? "✅" : "4️⃣"}</span>
+                <div><strong>Proje API Anahtarı</strong><div className="muted" style={{ fontSize: 11 }}>{clients.length > 0 ? `${clients.length} proje bağlı` : "mumcu/lot için anahtar üret"}</div></div>
+              </div>
             </div>
           </div>
 
           <div className="card">
+            <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+              <strong>Kayıtlı Telefonlar ({devices.length})</strong>
+              <div className="row">
+                <button className="primary" onClick={() => setTab("setup")}>+ Yeni Cihaz Kur</button>
+                <button onClick={loadDevices}>Yenile</button>
+              </div>
+            </div>
             <table>
               <thead>
-                <tr><th>Serial</th><th>Model</th><th>Durum</th><th>Pil</th><th>Ajan</th><th>Son Görülme</th><th>İşlem</th></tr>
+                <tr><th>Serial</th><th>Model</th><th>Durum</th><th>Pil</th><th>Ajan</th><th>Son Görülme</th><th>İşlemler</th></tr>
               </thead>
               <tbody>
                 {devices.length === 0 ? (
-                  <tr><td colSpan={7} className="muted">Henüz cihaz yok. "Yeni Cihaz Kur" ile ilk telefonunuzu ekleyin.</td></tr>
+                  <tr><td colSpan={7} className="muted">Henüz cihaz eklenmedi. "+ Yeni Cihaz Kur" butonuna tıklayarak ilk telefonunuzu 5 dakikada bağlayın.</td></tr>
                 ) : (
                   devices.map((d) => (
                     <tr key={d.serial}>
@@ -316,7 +496,8 @@ export default function App() {
                       <td className="mono muted">{d.last_seen || "—"}</td>
                       <td className="row">
                         <button onClick={() => { setSelected(d.serial); setTab("screen"); }}>Ekran</button>
-                        <button onClick={() => rotateToken(d.serial)}>Kurulum / Token</button>
+                        <button onClick={() => { setSelected(d.serial); setTab("accounts"); }}>Test</button>
+                        <button onClick={() => rotateToken(d.serial)}>Kurulum</button>
                         <button className="danger" onClick={() => removeDevice(d.serial)}>Sil</button>
                       </td>
                     </tr>
@@ -328,9 +509,11 @@ export default function App() {
         </>
       )}
 
+      {/* ---- 2. CİHAZ KURULUMU ---- */}
       {tab === "setup" && (
         <div className="card">
-          <h3 style={{ marginTop: 0 }}>Android Cihaz Kurulumu (Termux + ADB)</h3>
+          <h3 style={{ marginTop: 0 }}>Android Cihaz Kurulumu (Adım Adım)</h3>
+          <p className="page-desc">Hiç teknik bilginiz olmasa bile aşağıdaki 6 adımı sırayla izleyerek Android telefonunuzu bu sunucuya bağlayabilirsiniz.</p>
 
           <div className="step">
             <h4>1. Cihaz Kaydı Oluştur</h4>
@@ -339,51 +522,48 @@ export default function App() {
               <input style={{ maxWidth: 200 }} placeholder="model (ör. Galaxy-A11)" value={newModel} onChange={(e) => setNewModel(e.target.value)} />
               <button className="primary" type="submit">Cihaz Ekle & Komut Üret</button>
             </form>
-            <div className="muted" style={{ marginTop: 6, fontSize: 12 }}>
-              Mevcut bir cihazı yeniden kurmak için Cihazlar sekmesinden "Kurulum / Token" butonunu kullanabilirsiniz.
-            </div>
           </div>
 
           <div className="step">
-            <h4>2. Sunucu Adresi (Ayarlar'dan Yönetilir)</h4>
+            <h4>2. Sunucu Adresi</h4>
             <div className="row">
               <span className="mono">{cleanBase}</span>
-              <button type="button" onClick={() => setTab("settings")}>URL'yi Değiştir</button>
+              <button type="button" onClick={() => setTab("settings")}>Ayarlardan Değiştir</button>
             </div>
             {isLocalhost && (
               <div className="warn">
-                Uyarı: Telefon 127.0.0.1 adresine erişemez. Ayarlar sekmesinden bilgisayarın yerel IP'sini veya VPS alan adınızı (ör. https://cihaz.atolyehanem.com) kaydedin.
+                Uyarı: Telefon 127.0.0.1 adresine erişemez. Ayarlar sekmesinden VPS alan adınızı (ör. https://cihaz.atolyehanem.com) veya yerel Wi-Fi IP'nizi kaydedin.
               </div>
             )}
           </div>
 
           <div className="step">
-            <h4>3. Gerekli Uygulama ve Araçlar (İndirme Bağlantıları)</h4>
+            <h4>3. Gerekli Uygulama ve Araçlar</h4>
             <div className="tools-grid">
               <div className="tool-item">
                 <strong>Termux (Android — Zorunlu)</strong>
-                <div className="muted">Telefon ajanını çalıştıran terminal. Google Play yerine F-Droid veya GitHub APK kurun.</div>
+                <div className="muted">Telefon ajanını çalıştırır. Google Play yerine F-Droid veya GitHub APK kurun.</div>
                 <div style={{ marginTop: 4 }}>
                   <a href="https://f-droid.org/packages/com.termux/" target="_blank" rel="noreferrer">F-Droid</a>{" · "}
                   <a href="https://github.com/termux/termux-app/releases" target="_blank" rel="noreferrer">GitHub APK</a>
                 </div>
               </div>
               <div className="tool-item">
-                <strong>MetaTrader 5 (Android — MT5 Becerisi)</strong>
-                <div className="muted">MT5 becerisini kullanacaksanız telefonda kurulu ve demo/hesaba giriş yapılmış olmalı.</div>
+                <strong>MetaTrader 5 (Android)</strong>
+                <div className="muted">MT5 becerisi için telefonda kurulu ve hesabınız açık olmalı.</div>
                 <div style={{ marginTop: 4 }}>
                   <a href="https://play.google.com/store/apps/details?id=net.metaquotes.metatrader5" target="_blank" rel="noreferrer">Google Play</a>
                 </div>
               </div>
               <div className="tool-item">
                 <strong>Android Platform Tools / ADB (Opsiyonel)</strong>
-                <div className="muted">Yalnız Android 10 veya USB ile <code>adb tcpip 5555</code> açmak için bilgisayarda gerekir.</div>
+                <div className="muted">Yalnız Android 10'da USB ile tek seferlik <code>adb tcpip 5555</code> için gerekir.</div>
                 <div style={{ marginTop: 4 }}>
                   <a href="https://developer.android.com/tools/releases/platform-tools" target="_blank" rel="noreferrer">Google Resmi İndirme</a>
                 </div>
               </div>
               <div className="tool-item">
-                <strong>Cloudflare Tunnel (Opsiyonel — Yerel Test)</strong>
+                <strong>Cloudflare Tunnel (Opsiyonel)</strong>
                 <div className="muted">VPS olmadan yerel bilgisayarı geçici HTTPS/WSS ile telefona açmak için.</div>
                 <div style={{ marginTop: 4 }}>
                   <a href="https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/" target="_blank" rel="noreferrer">cloudflared İndir</a>
@@ -393,39 +573,23 @@ export default function App() {
           </div>
 
           <div className="step">
-            <h4>4. Telefonda Yapılması Gereken Ayarlar (İlk Kurulum — Tek Seferlik)</h4>
+            <h4>4. Telefonda Yapılması Gereken Ayarlar (Tek Seferlik)</h4>
             <ol className="guide-list">
-              <li>
-                <strong>Termux Kurulumu:</strong> Google Play sürümü eski olduğu için <strong>F-Droid</strong> veya GitHub Releases üzerinden güncel Termux APK'sını kurun.
-              </li>
-              <li>
-                <strong>Geliştirici Seçeneklerini Açın:</strong> <em>Ayarlar → Telefon Hakkında → Yazılım Bilgileri → Yapım Numarası</em> üzerine <strong>7 kez</strong> dokunun.
-              </li>
-              <li>
-                <strong>Hata Ayıklama (ADB) Açın:</strong> <em>Ayarlar → Geliştirici Seçenekleri</em> içinde <strong>USB Hata Ayıklama</strong> ve (Android 11+ ise) <strong>Kablosuz Hata Ayıklama</strong> seçeneklerini aktif edin.
-              </li>
-              <li>
-                <strong>Pil ve Arka Plan Koruması (Önemli):</strong> Bağlantının uyku modunda kopmaması için <em>Ayarlar → Uygulamalar → Termux → Pil → <strong>Kısıtlanmamış</strong></em> seçin. Samsung cihazlarda <em>Pil → Arka Plan Kullanım Sınırları → Asla uyutulmayan uygulamalar</em> listesine <strong>Termux</strong> ve yöneteceğiniz uygulamayı (ör. <strong>MetaTrader 5</strong>) ekleyin.
-              </li>
-              <li>
-                <strong>Ekran Kilidi:</strong> Uzaktan uyandırma (<code>WAKE</code>) çalışması için kilit türünü <strong>Yok</strong> veya <strong>Kaydır</strong> yapın; <em>Geliştirici Seçenekleri → Şarj olurken uyanık kal</em> seçeneğini açmanız önerilir.
-              </li>
+              <li><strong>Geliştirici Seçenekleri:</strong> <em>Ayarlar → Telefon Hakkında → Yazılım Bilgileri → Yapım Numarası</em> üzerine <strong>7 kez</strong> dokunun.</li>
+              <li><strong>Hata Ayıklama:</strong> <em>Geliştirici Seçenekleri</em> içinden <strong>USB Hata Ayıklama</strong> ve (Android 11+) <strong>Kablosuz Hata Ayıklama</strong> açın.</li>
+              <li><strong>Pil Koruması:</strong> <em>Uygulamalar → Termux → Pil → <strong>Kısıtlanmamış</strong></em> seçin. Samsung'da <em>Asla uyutulmayan uygulamalar</em> listesine Termux ve MT5 ekleyin.</li>
+              <li><strong>Ekran Kilidi:</strong> Uzaktan uyandırma (<code>WAKE</code>) için kilit türünü <strong>Yok / Kaydır</strong> yapın, <em>Şarj olurken uyanık kal</em> seçeneğini açın.</li>
             </ol>
-
-            <details className="guide" open>
-              <summary>Yerel ADB Bağlantısı Nasıl Yapılır? (Android 11+ Kablosuz / Android 10 USB)</summary>
+            <details className="guide">
+              <summary>Yerel ADB Bağlantısı Komutları (Android 11+ Kablosuz / Android 10 USB)</summary>
               <ol className="guide-list">
-                <li>
-                  <strong>Android 11+ (Bilgisayarsız — Kablosuz Hata Ayıklama):</strong> Termux'u ve <em>Kablosuz Hata Ayıklama</em> ekranını <strong>bölünmüş ekranda (split-screen)</strong> açın. <em>"Eşleme kodu ile cihaz eşle"</em>ye dokunup görünen port ve 6 haneli kodla Termux'ta eşleyin, ardından ana ekrandaki bağlantı portuyla bağlanın:
+                <li><strong>Android 11+ (Bilgisayarsız):</strong> Termux ve <em>Kablosuz Hata Ayıklama</em> ekranını bölünmüş ekranda açın, eşleme koduyla bağlayın:
                   <CmdBox text="pkg install -y android-tools && adb pair 127.0.0.1:ESLESME_PORTU && adb connect 127.0.0.1:BAGLANTI_PORTU" />
                 </li>
-                <li>
-                  <strong>Android 10 / Sabit 5555 Portu (Tek Seferlik USB):</strong> Telefonu USB ile bilgisayara bağlayıp bilgisayarda <code>adb tcpip 5555</code> çalıştırın. Kabloyu çıkardıktan sonra Termux'ta şu komutu verin:
+                <li><strong>Android 10 (USB 5555):</strong> Bilgisayarda 1 kez <code>adb tcpip 5555</code>, ardından Termux'ta:
                   <CmdBox text="pkg install -y android-tools && adb connect 127.0.0.1:5555" />
                 </li>
-                <li>
-                  <strong>Doğrulama:</strong> Termux'ta <code>adb devices</code> çıktısında cihazın yanında <code>device</code> yazıyorsa telefon hazırdır.
-                </li>
+                <li><strong>Doğrulama:</strong> <code>adb devices</code> çıktısında <code>device</code> yazıyorsa hazırsınız.</li>
               </ol>
             </details>
           </div>
@@ -434,17 +598,13 @@ export default function App() {
             <h4>5. Tek-Satır Kurulum Komutu (Termux'a Yapıştırın)</h4>
             {setupDevice ? (
               <>
-                <div className="muted" style={{ fontSize: 12 }}>
-                  Cihaz: <strong className="mono">{setupDevice.serial}</strong> (Token güvenliği nedeniyle bu komut yalnızca bu ekranda gösterilir)
-                </div>
+                <div className="muted" style={{ fontSize: 12 }}>Cihaz: <strong className="mono">{setupDevice.serial}</strong></div>
                 <CmdBox text={installCmd} />
-                <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>
-                  İleride ajanı arka planda tekrar başlatmak için:
-                </div>
+                <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>İleride arka planda tekrar başlatmak için:</div>
                 <CmdBox text="cd ~/dg_agent && nohup ./start.sh > agent.log 2>&1 &" />
               </>
             ) : (
-              <div className="muted">Önce 1. adımdan yeni cihaz ekleyin veya mevcut bir cihaz için "Kurulum / Token" butonuna tıklayın.</div>
+              <div className="muted">Önce 1. adımdan yeni cihaz ekleyin veya Cihazlar sekmesinden "Kurulum"a tıklayın.</div>
             )}
           </div>
 
@@ -453,12 +613,12 @@ export default function App() {
               <h4>6. Bağlantı Doğrulama</h4>
               <div className="row">
                 <span className={`badge ${setupStatus?.online ? "on" : "off"}`}>
-                  {setupStatus?.online ? `Bağlandı (pil: ${setupStatus.battery ?? "?"}%)` : "Bağlantı bekleniyor..."}
+                  {setupStatus?.online ? `Bağlandı (pil: %${setupStatus.battery ?? "?"})` : "Bağlantı bekleniyor..."}
                 </span>
                 <button onClick={loadDevices}>Bağlantıyı Kontrol Et</button>
                 {setupStatus?.online && (
                   <button className="primary" onClick={() => { setSelected(setupDevice.serial); setTab("screen"); }}>
-                    Canlı Ekrana Git
+                    Canlı Ekrana Geç
                   </button>
                 )}
               </div>
@@ -467,57 +627,232 @@ export default function App() {
         </div>
       )}
 
+      {/* ---- 3. CANLI EKRAN & GÖRSEL KALİBRASYON ---- */}
       {tab === "screen" && (
-        <div className="card">
-          <div className="row" style={{ marginBottom: 12 }}>
-            <select style={{ maxWidth: 220 }} value={selected} onChange={(e) => setSelected(e.target.value)}>
-              {devices.map((d) => <option key={d.serial} value={d.serial}>{d.serial} ({d.online ? "online" : "offline"})</option>)}
-            </select>
-            <button className="primary" onClick={refreshShot}>Ekranı Yenile</button>
-            <button onClick={() => sendCmd("WAKE")}>Uyandır</button>
-            <button onClick={() => sendCmd("KEY_HOME")}>Ana Ekran</button>
-            <button onClick={() => sendCmd("KEY_BACK")}>Geri</button>
+        <div className="grid2" style={{ gridTemplateColumns: "1.2fr 1fr" }}>
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>Canlı Ekran</h3>
+            <p className="page-desc">
+              {screenMode === "control"
+                ? "Kontrol Modu: Görüntüye tıkladığınızda telefona doğrudan dokunma (TAP) gönderilir."
+                : "Kalibrasyon Modu: Sağdan hedef butonu seçin ve ekran görüntüsünde o butonun üzerine tıklayın — koordinat otomatik kaydedilir."}
+            </p>
+            <div className="row" style={{ marginBottom: 10 }}>
+              <select style={{ maxWidth: 200 }} value={selected} onChange={(e) => setSelected(e.target.value)}>
+                {devices.map((d) => <option key={d.serial} value={d.serial}>{d.serial} ({d.online ? "online" : "offline"})</option>)}
+              </select>
+              <button className={screenMode === "control" ? "active" : ""} onClick={() => setScreenMode("control")}>Kontrol Modu</button>
+              <button className={screenMode === "calibrate" ? "active" : ""} onClick={() => setScreenMode("calibrate")}>Görsel Kalibrasyon</button>
+              <button className="primary" onClick={refreshShot}>Ekranı Yenile</button>
+            </div>
+            <div className="row" style={{ marginBottom: 10 }}>
+              <button onClick={() => sendCmd("WAKE")}>Uyandır</button>
+              <button onClick={() => sendCmd("LAUNCH_APP", { package: "net.metaquotes.metatrader5" })}>MT5 Aç</button>
+              <button onClick={() => sendCmd("KEY_HOME")}>Ana Ekran</button>
+              <button onClick={() => sendCmd("KEY_BACK")}>Geri</button>
+              <button onClick={() => sendCmd("DISMISS_KEYBOARD")}>Klavyeyi Kapat</button>
+            </div>
+            <div className="row" style={{ marginBottom: 12 }}>
+              <input style={{ maxWidth: 240 }} placeholder="Telefona yazılacak metin (ör. 0.10)" value={typeText} onChange={(e) => setTypeText(e.target.value)} />
+              <button onClick={() => { if (typeText) sendCmd("TYPE", { text: typeText }); }}>Yaz</button>
+              <button onClick={() => { if (typeText) sendCmd("CLEAR_AND_TYPE", { text: typeText }); }}>Sil & Yaz</button>
+            </div>
+
+            {shotUrl ? (
+              <div className="screen-wrap">
+                <img src={shotUrl} alt="Cihaz ekranı" className="screen-img" onClick={onScreenClick} />
+              </div>
+            ) : (
+              <div className="muted">Ekran görüntüsü almak için "Ekranı Yenile"ye tıklayın.</div>
+            )}
           </div>
-          {shotUrl ? (
-            <img src={shotUrl} alt="Cihaz ekranı" className="screen-img" onClick={onScreenClick} />
-          ) : (
-            <div className="muted">Görüntü almak için "Ekranı Yenile"ye tıklayın. Görüntü üzerine tıklayarak TAP gönderebilirsiniz.</div>
-          )}
+
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>Görsel Kalibrasyon (Kodsuz)</h3>
+            <p className="page-desc">Her uygulama (MT5 veya gelecekte ekleyeceğiniz başka bir uygulama) kendi koordinat profilini ayrı saklar.</p>
+            <div className="row" style={{ marginBottom: 10 }}>
+              <select style={{ maxWidth: 180 }} value={calSkill} onChange={(e) => setCalSkill(e.target.value)}>
+                {(sysSettings?.skills || ["mt5"]).map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+              <select style={{ maxWidth: 220 }} value={calKey} onChange={(e) => setCalKey(e.target.value)}>
+                {(CALIBRATION_PRESETS[calSkill] || []).map((p) => (
+                  <option key={p.key} value={p.key}>{p.label} ({p.key})</option>
+                ))}
+                <option value="__custom__">+ Özel buton adı...</option>
+              </select>
+            </div>
+            {calKey === "__custom__" && (
+              <input style={{ marginBottom: 10 }} placeholder="Özel buton adı (ör. send_btn)" value={customCalKey} onChange={(e) => setCustomCalKey(e.target.value)} />
+            )}
+
+            <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+              Kayıtlı koordinatlar (<span className="mono">{selected || "—"} / {calSkill}</span>):
+            </div>
+            <table>
+              <thead><tr><th>Buton</th><th>X</th><th>Y</th></tr></thead>
+              <tbody>
+                {Object.keys(currentCoords).length === 0 ? (
+                  <tr><td colSpan={3} className="muted">Henüz koordinat yok. "Görsel Kalibrasyon" modunu seçip ekranda butona tıklayın.</td></tr>
+                ) : (
+                  Object.entries(currentCoords).map(([k, v]: [string, any]) => (
+                    <tr key={k}><td className="mono">{k}</td><td className="mono">{v?.x}</td><td className="mono">{v?.y}</td></tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+
+            <details className="guide" style={{ marginTop: 14 }}>
+              <summary>Gelişmiş: Ham Profil JSON Düzenleyici</summary>
+              <form onSubmit={saveProfileJson} style={{ marginTop: 8 }}>
+                <textarea rows={6} className="mono" value={profJson} onChange={(e) => setProfJson(e.target.value)} />
+                <div style={{ marginTop: 8 }}><button className="primary" type="submit">JSON Kaydet</button></div>
+              </form>
+            </details>
+          </div>
         </div>
       )}
 
-      {tab === "profiles" && (
-        <div className="card">
-          <form onSubmit={saveProfile} style={{ marginBottom: 16 }}>
-            <div className="row" style={{ marginBottom: 8 }}>
+      {/* ---- 4. HESAPLAR & TEK TIKLA 8 ADIM TEST ---- */}
+      {tab === "accounts" && (
+        <div className="grid2">
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>MT5 Hesapları ve Güvenlik Limitleri</h3>
+            <p className="page-desc">İstemci proje hatalı sinyal gönderse bile burada tanımladığınız Maks. Lot ve Günlük Emir sınırı köprüde kesin olarak engellenir.</p>
+            <form onSubmit={addAccount} style={{ marginBottom: 14 }}>
+              <div className="row" style={{ marginBottom: 8 }}>
+                <select style={{ maxWidth: 180 }} value={selected} onChange={(e) => setSelected(e.target.value)}>
+                  {devices.map((d) => <option key={d.serial} value={d.serial}>{d.serial}</option>)}
+                </select>
+                <input style={{ maxWidth: 160 }} placeholder="Etiket (ör. Demo)" value={accLabel} onChange={(e) => setAccLabel(e.target.value)} required />
+                <input style={{ maxWidth: 150 }} placeholder="Hesap No (Login)" value={accLogin} onChange={(e) => setAccLogin(e.target.value)} required />
+              </div>
+              <div className="row">
+                <input style={{ maxWidth: 180 }} placeholder="Sunucu (opsiyonel)" value={accServer} onChange={(e) => setAccServer(e.target.value)} />
+                <input style={{ maxWidth: 110 }} type="number" step="0.01" placeholder="Maks. Lot" value={accMaxLot} onChange={(e) => setAccMaxLot(e.target.value)} title="Maksimum Lot" />
+                <input style={{ maxWidth: 110 }} type="number" placeholder="Günlük Emir" value={accDailyMax} onChange={(e) => setAccDailyMax(e.target.value)} title="Günlük Maksimum Emir" />
+                <button className="primary" type="submit">Hesap Ekle</button>
+              </div>
+            </form>
+            <table>
+              <thead><tr><th>Cihaz</th><th>Etiket / Login</th><th>Maks. Lot</th><th>Günlük</th><th></th></tr></thead>
+              <tbody>
+                {accounts.length === 0 ? (
+                  <tr><td colSpan={5} className="muted">Kayıtlı hesap yok.</td></tr>
+                ) : (
+                  accounts.map((a) => (
+                    <tr key={a.id}>
+                      <td className="mono">{a.device_serial}</td>
+                      <td>{a.label} <span className="muted mono">({a.login})</span></td>
+                      <td className="mono">{a.max_lot}</td>
+                      <td className="mono">{a.orders_today}/{a.daily_max_orders}</td>
+                      <td><button className="danger" onClick={() => removeAccount(a.id)}>Sil</button></td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>Tek Tıkla 8 Adımlı Deneme Testi</h3>
+            <p className="page-desc">Emir göndermeden telefon bağlantısı, pil, profil, ekran görüntüsü, MT5 açılışı ve güvenlik kapılarını tek tıkla doğrulayın.</p>
+            <div className="row" style={{ marginBottom: 12 }}>
               <select style={{ maxWidth: 200 }} value={selected} onChange={(e) => setSelected(e.target.value)}>
                 {devices.map((d) => <option key={d.serial} value={d.serial}>{d.serial}</option>)}
               </select>
-              <input style={{ maxWidth: 180 }} value={profSkill} onChange={(e) => setProfSkill(e.target.value)} placeholder="beceri (mt5, ...)" />
-              <button className="primary" type="submit">Profili Kaydet</button>
+              <button className="primary" disabled={diagLoading || !selected} onClick={() => runDiagnostic(false)}>
+                {diagLoading ? "Test Çalışıyor..." : "Canlı 8 Adım Testi"}
+              </button>
+              <button disabled={diagLoading || !selected} onClick={() => runDiagnostic(true)}>Dry-Run Test</button>
             </div>
-            <textarea rows={6} className="mono" value={profJson} onChange={(e) => setProfJson(e.target.value)} />
-          </form>
-          <table>
-            <thead><tr><th>Cihaz</th><th>Beceri</th><th>Güncelleme</th></tr></thead>
-            <tbody>
-              {profiles.map((p) => (
-                <tr key={`${p.device_serial}-${p.skill_name}`} onClick={() => { setSelected(p.device_serial); setProfSkill(p.skill_name); setProfJson(JSON.stringify(p.data, null, 2)); }} style={{ cursor: "pointer" }}>
-                  <td className="mono">{p.device_serial}</td>
-                  <td className="mono">{p.skill_name}</td>
-                  <td className="mono muted">{p.updated_at}</td>
-                </tr>
+
+            {diagResult && (
+              <table>
+                <thead><tr><th>#</th><th>Adım</th><th>Durum</th><th>Detay</th></tr></thead>
+                <tbody>
+                  {(diagResult.steps || []).map((s: any) => (
+                    <tr key={s.step}>
+                      <td className="mono">{s.step}</td>
+                      <td>{s.title}</td>
+                      <td><span className={`badge ${s.ok ? "on" : "err"}`}>{s.ok ? "OK" : "HATA"}</span></td>
+                      <td className="mono muted">{s.detail}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ---- 5. PROJELER & API ANAHTARLARI ---- */}
+      {tab === "clients" && (
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>İstemci Projeler ve API Anahtarları</h3>
+          <p className="page-desc">mumcu, lot veya kendi otomasyon projenizin bu servise bağlanması için proje başına ayrı API anahtarı oluşturun.</p>
+
+          <form onSubmit={addClient} style={{ marginBottom: 14 }}>
+            <div className="row" style={{ marginBottom: 8 }}>
+              <input style={{ maxWidth: 200 }} placeholder="Proje adı (ör. mumcu)" value={cliName} onChange={(e) => setCliName(e.target.value)} required />
+              <input style={{ maxWidth: 320 }} placeholder="Webhook URL (opsiyonel)" value={cliWebhook} onChange={(e) => setCliWebhook(e.target.value)} />
+              <button className="primary" type="submit">API Anahtarı Üret</button>
+            </div>
+            <div className="row">
+              {[
+                { id: "devices:view", label: "Cihazları Gör" },
+                { id: "devices:control", label: "Kirala & Kontrol Et" },
+                { id: "tasks:echo", label: "Echo Testi" },
+                { id: "tasks:mt5", label: "MT5 Görevleri" },
+              ].map((sc) => (
+                <label className="chk" key={sc.id}>
+                  <input type="checkbox" checked={cliScopes.includes(sc.id)} onChange={() => toggleScope(sc.id)} />
+                  {sc.label}
+                </label>
               ))}
+            </div>
+          </form>
+
+          {createdKey && (
+            <div className="card" style={{ background: "#0b0d11" }}>
+              <strong>{createdKey.name} — Yeni API Anahtarı (yalnızca bir kez gösterilir):</strong>
+              <CmdBox text={createdKey.api_key} />
+              <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>Hazır Python SDK kullanım örneği:</div>
+              <CmdBox
+                text={`from device_gateway_client import DeviceGatewayClient\nwith DeviceGatewayClient("${cleanBase}", "${createdKey.api_key}") as gw:\n    gw.lease("${selected || "galaxy_a11"}")\n    t = gw.create_task("${selected || "galaxy_a11"}", "echo", "ping", {"message": "merhaba"})\n    print(gw.wait_task(t["task_id"]))`}
+              />
+            </div>
+          )}
+
+          <table>
+            <thead><tr><th>Proje</th><th>İzinler</th><th>Webhook</th><th>Oluşturulma</th><th></th></tr></thead>
+            <tbody>
+              {clients.length === 0 ? (
+                <tr><td colSpan={5} className="muted">Henüz proje anahtarı oluşturulmadı.</td></tr>
+              ) : (
+                clients.map((c) => (
+                  <tr key={c.id}>
+                    <td><strong>{c.name}</strong></td>
+                    <td className="mono">{(c.scopes || []).join(", ")}</td>
+                    <td className="mono muted">{c.webhook_url || "—"}</td>
+                    <td className="mono muted">{c.created_at}</td>
+                    <td><button className="danger" onClick={() => removeClient(c.id, c.name)}>İptal Et</button></td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
       )}
 
+      {/* ---- 6. DENETİM ---- */}
       {tab === "audit" && (
         <div className="card">
-          <div style={{ marginBottom: 10 }}><button onClick={loadAudit}>Yenile</button></div>
+          <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+            <strong>Denetim Kayıtları (Son 100 İşlem)</strong>
+            <button onClick={loadAudit}>Yenile</button>
+          </div>
           <table>
-            <thead><tr><th>Zaman</th><th>Aktör</th><th>Cihaz</th><th>İşlem</th><th>Sonuç</th><th>Süre</th></tr></thead>
+            <thead><tr><th>Zaman</th><th>Kim</th><th>Cihaz</th><th>İşlem</th><th>Sonuç</th><th>Süre</th></tr></thead>
             <tbody>
               {audit.map((a) => (
                 <tr key={a.id}>
@@ -525,7 +860,7 @@ export default function App() {
                   <td className="mono">{a.actor}</td>
                   <td className="mono">{a.device_serial || "—"}</td>
                   <td className="mono">{a.action}</td>
-                  <td><span className={`badge ${a.ok ? "on" : "off"}`}>{a.ok ? "ok" : a.error || "hata"}</span></td>
+                  <td><span className={`badge ${a.ok ? "on" : "err"}`}>{a.ok ? "ok" : a.error || "hata"}</span></td>
                   <td className="mono">{a.duration_ms != null ? `${a.duration_ms}ms` : "—"}</td>
                 </tr>
               ))}
@@ -534,21 +869,16 @@ export default function App() {
         </div>
       )}
 
+      {/* ---- 7. AYARLAR ---- */}
       {tab === "settings" && (
         <div className="card">
           <h3 style={{ marginTop: 0 }}>Genel Ayarlar</h3>
           <form onSubmit={savePublicUrl} style={{ marginBottom: 18 }}>
             <label className="muted" style={{ display: "block", marginBottom: 6 }}>
-              Kanonik Proje URL'si (VPS alan adı veya yerel IP — tüm kurulum betikleri, WSS bağlantısı ve güncelleme adresleri buradan üretilir)
+              Kanonik Proje URL'si (VPS alan adı veya yerel IP — tüm kurulum betikleri, WSS bağlantısı ve güncelleme adresleri tek merkezden güncellenir)
             </label>
             <div className="row">
-              <input
-                style={{ maxWidth: 420 }}
-                value={publicUrl}
-                onChange={(e) => setPublicUrl(e.target.value)}
-                placeholder="https://cihaz.atolyehanem.com"
-                required
-              />
+              <input style={{ maxWidth: 420 }} value={publicUrl} onChange={(e) => setPublicUrl(e.target.value)} placeholder="https://cihaz.atolyehanem.com" required />
               <button className="primary" type="submit">Kaydet</button>
             </div>
             {sysSettings && (
@@ -557,7 +887,6 @@ export default function App() {
                 Ajan İndirme: {sysSettings.public_url}/agent/v1/phone_agent.py
               </div>
             )}
-            {savedMsg && <div style={{ color: "var(--ok)", marginTop: 8 }}>{savedMsg}</div>}
           </form>
 
           <hr style={{ border: 0, borderTop: "1px solid var(--border)", margin: "16px 0" }} />
@@ -565,7 +894,7 @@ export default function App() {
           <div className="row" style={{ justifyContent: "space-between" }}>
             <div>
               <strong>Global Acil Durdurma (Kill-Switch)</strong>
-              <div className="muted" style={{ fontSize: 12 }}>Aktifken tüm istemci görevleri anında reddedilir.</div>
+              <div className="muted" style={{ fontSize: 12 }}>Aktifken tüm istemci görevleri anında durdurulur/reddedilir.</div>
             </div>
             <button className={sysSettings?.global_kill_switch ? "danger" : ""} onClick={toggleKillSwitch}>
               {sysSettings?.global_kill_switch ? "AKTİF — Kapat" : "Pasif — Etkinleştir"}
@@ -574,8 +903,8 @@ export default function App() {
 
           {sysSettings && (
             <div className="muted" style={{ marginTop: 16, fontSize: 12 }}>
-              Kayıtlı beceriler: <span className="mono">{sysSettings.skills.join(", ")}</span> · Canlı emir modu:{" "}
-              <strong className="mono">{sysSettings.allow_live_orders ? "AÇIK" : "KAPALI (dry-run)"}</strong>
+              Yüklü uygulama becerileri: <span className="mono">{sysSettings.skills.join(", ")}</span> · Canlı emir modu:{" "}
+              <strong className="mono">{sysSettings.allow_live_orders ? "AÇIK" : "KAPALI (yalnız dry-run)"}</strong>
             </div>
           )}
         </div>

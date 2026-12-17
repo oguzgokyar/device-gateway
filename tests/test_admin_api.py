@@ -143,3 +143,10 @@ def test_admin_settings_public_url_propagates_everywhere(tmp_path: Path):
             msg = ws.receive_json()
             assert msg["type"] == "upgrade_required"
             assert msg["agent_url"] == "https://cihaz.atolyehanem.com/agent/v1/phone_agent.py"
+
+        # 4. Admin tek tık diagnostic (dry_run)
+        client.put("/admin/profiles/galaxy_a11/mt5", json={"data": {"coords": {"buy_btn": {"x": 10, "y": 20}}}})
+        client.post("/admin/accounts", json={"device_serial": "galaxy_a11", "label": "Demo", "login": "1001"})
+        diag = client.post("/admin/devices/galaxy_a11/diagnostic?dry_run=true")
+        assert diag.status_code == 200
+        assert diag.json()["passed"] == 8 and diag.json()["total"] == 8
