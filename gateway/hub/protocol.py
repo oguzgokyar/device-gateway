@@ -84,3 +84,7 @@ def welcome_message(server_time_iso: str, ping_interval_s: float) -> dict[str, A
 
 def ping_message(t_ms: int) -> dict[str, Any]:
     return {"type": "ping", "t": t_ms}
+
+
+def upgrade_required_message(agent_url: str) -> dict[str, Any]:
+    return {"type": "upgrade_required", "min_proto": MIN_SUPPORTED_PROTO, "agent_url": agent_url}

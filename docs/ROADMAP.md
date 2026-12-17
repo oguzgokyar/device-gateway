@@ -2,21 +2,21 @@
 
 Her faz: kendi dalı → testler yeşil → `docs/` güncel → etiket (`v0.N.0`). Canlı emir (Faz 5) ayrı onay.
 
-## Faz 0 — İskelet ✅ (bu pakette)
+## Faz 0 — İskelet ✅
 - [x] `pyproject.toml`, `gateway/main.py` (`/healthz`), `gateway/config.py` (env)
 - [x] `gateway/hub/protocol.py` (v1 mesaj şemaları, pydantic)
 - [x] `gateway/hub/agent_hub.py` (RPC, canlılık, yeniden bağlanma, deadline) + `tests/test_agent_hub.py`, `tests/test_protocol.py`, `tests/test_health.py`
-- [ ] Git repo + ilk commit (siz): `git init && git add . && git commit -m "chore: starter"`
-- [ ] Dockerfile + Coolify (Faz 1 sonunda)
+- [x] Git repo + ilk commit: `git init && git add . && git commit -m "chore: starter"`
+- [x] `Dockerfile` hazır (Coolify deploy aşamasında kullanılır)
 
-## Faz 1 — Bağlantı katmanı
-- [ ] `gateway/storage/db.py`: SQLite WAL, `CREATE TABLE IF NOT EXISTS` + `PRAGMA table_info` göç deseni; tablolar `devices`, `audit_events`
-- [ ] `gateway/security/device_tokens.py`: `new_token() -> (plain, sha256)`, `verify(plain, hash)` (`compare_digest`)
-- [ ] `gateway/hub/ws_endpoint.py`: `WS /agent/v1/connect` → `hello` doğrulama (10 sn), `welcome`, ping döngüsü, `AgentHub.attach/detach`, DB durum güncelleme
-- [ ] `gateway/hub/liveness.py`: tek arka plan görevi — 20 sn ping, 45 sn sessiz → `hub.drop(serial,"device_lost")`
-- [ ] `agent/phone_agent.py` proto v1 (bkz. `LOT_PORTING.md`)
-- [ ] `agent/install.sh` şablonu + `GET /admin/agent/install.sh`
-- [ ] Testler: yanlış token → 4401; 10 sn sessiz → kapanış; ikinci bağlantı → eski 4409; ping cevapsız → offline; `TestClient.websocket_connect` ile uçtan uca
+## Faz 1 — Bağlantı katmanı ✅
+- [x] `gateway/storage/db.py`: SQLite WAL, `CREATE TABLE IF NOT EXISTS` + `PRAGMA table_info` göç deseni; tablolar `devices`, `audit_events`
+- [x] `gateway/security/device_tokens.py`: `new_token() -> (plain, sha256)`, `verify(plain, hash)` (`compare_digest`)
+- [x] `gateway/hub/ws_endpoint.py`: `WS /agent/v1/connect` → `hello` doğrulama (10 sn), `welcome`, ping döngüsü, `AgentHub.attach/detach`, DB durum güncelleme
+- [x] `gateway/hub/liveness.py`: tek arka plan görevi — 20 sn ping, 45 sn sessiz → `hub.drop(serial,"device_lost")`
+- [x] `agent/phone_agent.py` proto v1 (bkz. `LOT_PORTING.md`)
+- [x] `agent/install.sh` şablonu + `GET /admin/agent/install.sh`
+- [x] Testler: yanlış token → 4401; 10 sn sessiz → kapanış; ikinci bağlantı → eski 4409; ping cevapsız → offline; `TestClient.websocket_connect` ile uçtan uca
 - Kabul: gerçek telefon bağlanır; Wi-Fi/veri kapatılınca ≤45 sn `offline`; tekrar açılınca otomatik geri gelir.
 
 ## Faz 2 — Cihaz katmanı + panel
