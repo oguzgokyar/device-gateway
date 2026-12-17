@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import pathlib
 from datetime import datetime
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
 
 from gateway.devices.driver import DeviceDriver
@@ -70,7 +72,18 @@ def _format_device(row: dict[str, Any], request: Request) -> dict[str, Any]:
     }
 
 
-# ---- Skills (Dinamik Modüler Keşif) ----
+# ---- Skills (Dinamik Modüler Keşif) & SDK İndirme ----
+
+_SDK_FILE = pathlib.Path(__file__).resolve().parents[2] / "sdk" / "python" / "device_gateway_client.py"
+
+
+@router.get("/sdk/python")
+async def download_python_sdk() -> FileResponse:
+    """İstemci projeler (mumcu, lot vb.) için tek dosyalık Python SDK indirme ucu (gizli bilgi içermez)."""
+    if not _SDK_FILE.exists():
+        raise HTTPException(status_code=404, detail={"code": "sdk_not_found", "message": "SDK dosyası bulunamadı"})
+    return FileResponse(str(_SDK_FILE), media_type="text/x-python", filename="device_gateway_client.py")
+
 
 @router.get("/skills")
 async def list_skills(request: Request, client: ClientPrincipal = Depends(authenticate_bearer)) -> list[dict[str, Any]]:

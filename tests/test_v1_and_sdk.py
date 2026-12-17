@@ -42,7 +42,9 @@ def test_sdk_end_to_end_lease_idempotency_and_conflict(tmp_path: Path):
         mumcu = sdk.DeviceGatewayClient("http://testserver", c1_key, client=tc)
         lot = sdk.DeviceGatewayClient("http://testserver", c2_key, client=tc)
 
-        # Dinamik skill keşfi
+        # Dinamik skill keşfi ve tek-dosya SDK indirme ucu
+        assert tc.get("/v1/sdk/python").status_code == 200
+        assert "class DeviceGatewayClient" in tc.get("/v1/sdk/python").text
         skills = mumcu.skills()
         assert any(s["name"] == "echo" for s in skills)
 

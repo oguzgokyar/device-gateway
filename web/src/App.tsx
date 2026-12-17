@@ -110,8 +110,11 @@ export default function App() {
   // İstemci Projeler & API
   const [cliName, setCliName] = useState("");
   const [cliWebhook, setCliWebhook] = useState("");
+  const [cliDeviceScope, setCliDeviceScope] = useState("*");
   const [cliScopes, setCliScopes] = useState<string[]>(["devices:view", "devices:control", "tasks:echo", "tasks:mt5"]);
-  const [createdKey, setCreatedKey] = useState<{ name: string; api_key: string } | null>(null);
+  const [createdKey, setCreatedKey] = useState<{ name: string; api_key: string; webhook_secret?: string } | null>(null);
+  const [apiLang, setApiLang] = useState<"curl" | "python">("curl");
+  const [apiAccountId, setApiAccountId] = useState("");
 
   const loadAuth = async () => setAuth(await api("/admin/auth/status"));
   const loadDevices = async () => {
@@ -125,7 +128,11 @@ export default function App() {
     setPublicUrl(s.public_url);
     if (s.github_repo) setGithubRepo(s.github_repo);
   };
-  const loadAccounts = async () => setAccounts(await api<any[]>("/admin/accounts"));
+  const loadAccounts = async () => {
+    const list = await api<any[]>("/admin/accounts");
+    setAccounts(list);
+    if (!apiAccountId && list.length > 0) setApiAccountId(list[0].id);
+  };
   const loadClients = async () => setClients(await api<any[]>("/admin/clients"));
   const loadProfiles = async () => setProfiles(await api<any[]>("/admin/profiles"));
   const loadAudit = async () => setAudit(await api<any[]>("/admin/audit?limit=100"));
@@ -366,16 +373,18 @@ export default function App() {
     e.preventDefault();
     setErr("");
     try {
+      const whSecret = cliWebhook.trim() ? `whsec_${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}` : "";
       const r = await api<any>("/admin/clients", {
         method: "POST",
         body: JSON.stringify({
           name: cliName.trim(),
           scopes: cliScopes,
-          allowed_devices: ["*"],
+          allowed_devices: cliDeviceScope === "*" ? ["*"] : [cliDeviceScope],
           webhook_url: cliWebhook.trim(),
+          webhook_secret: whSecret,
         }),
       });
-      setCreatedKey({ name: r.client.name, api_key: r.api_key });
+      setCreatedKey({ name: r.client.name, api_key: r.api_key, webhook_secret: whSecret || undefined });
       setCliName("");
       setCliWebhook("");
       await loadClients();
@@ -676,7 +685,7 @@ export default function App() {
       title: "Yönetim",
       items: [
         { id: "accounts", label: "Hesaplar & Test", icon: "M9 12l2 2 4-4M4 6h16v12H4z" },
-        { id: "clients", label: "Projeler & API", icon: "M15 7a4 4 0 1 0-7.7 1.5L3 13v3h3v-2h2v-2h1.5A4 4 0 0 0 15 7z" },
+        { id: "clients", label: "API Merkezi", icon: "M15 7a4 4 0 1 0-7.7 1.5L3 13v3h3v-2h2v-2h1.5A4 4 0 0 0 15 7z" },
         { id: "audit", label: "Denetim", icon: "M9 5h11M9 12h11M9 19h11M4 5h.01M4 12h.01M4 19h.01" },
       ],
     },
@@ -1160,64 +1169,200 @@ export default function App() {
         </div>
       )}
 
-      {/* ---- 5. PROJELER & API ANAHTARLARI ---- */}
-      {tab === "clients" && (
-        <div className="card">
-          <h3 style={{ marginTop: 0 }}>İstemci Projeler ve API Anahtarları</h3>
-          <p className="page-desc">mumcu, lot veya kendi otomasyon projenizin bu servise bağlanması için proje başına ayrı API anahtarı oluşturun.</p>
+      {/* ---- 5. API MERKEZİ (ANAHTARLAR + CANLI KOMUT REHBERİ) ---- */}
+      {tab === "clients" && (() => {
+        const sampleKey = createdKey?.api_key || "<API_ANAHTARINIZ>";
+        const sampleSerial = selected || "galaxy_a11";
+        const sampleAcc = apiAccountId || (accounts[0]?.id || "<MT5_HESAP_ID>");
 
-          <form onSubmit={addClient} style={{ marginBottom: 14 }}>
-            <div className="row" style={{ marginBottom: 8 }}>
-              <input style={{ maxWidth: 200 }} placeholder="Proje adı (ör. mumcu)" value={cliName} onChange={(e) => setCliName(e.target.value)} required />
-              <input style={{ maxWidth: 320 }} placeholder="Webhook URL (opsiyonel)" value={cliWebhook} onChange={(e) => setCliWebhook(e.target.value)} />
-              <button className="primary" type="submit">API Anahtarı Üret</button>
+        const apiExamples = [
+          {
+            title: "1. Cihazları ve Durumu Listele (online / pil / kira)",
+            method: "GET",
+            path: "/v1/devices",
+            curl: `curl -sS "${cleanBase}/v1/devices" \\\n  -H "Authorization: Bearer ${sampleKey}"`,
+            python: `gw.devices()`,
+          },
+          {
+            title: "2. Cihazı Kirala (Emir/Komut Öncesi Zorunlu — Çift Emir Engeli)",
+            method: "POST",
+            path: `/v1/devices/${sampleSerial}/lease`,
+            curl: `curl -sS -X POST "${cleanBase}/v1/devices/${sampleSerial}/lease" \\\n  -H "Authorization: Bearer ${sampleKey}" -H "Content-Type: application/json" \\\n  -d '{"ttl_s": 300}'`,
+            python: `gw.lease("${sampleSerial}", ttl_s=300)`,
+          },
+          {
+            title: "3. Cihazdan Ekran Görüntüsü Al (PNG)",
+            method: "GET",
+            path: `/v1/devices/${sampleSerial}/screenshot`,
+            curl: `curl -sS "${cleanBase}/v1/devices/${sampleSerial}/screenshot" \\\n  -H "Authorization: Bearer ${sampleKey}" -o ekran.png`,
+            python: `png_bytes = gw.screenshot("${sampleSerial}")`,
+          },
+          {
+            title: "4. MT5 Bakiye / Açık Pozisyon Oku",
+            method: "POST",
+            path: `/v1/devices/${sampleSerial}/tasks`,
+            curl: `curl -sS -X POST "${cleanBase}/v1/devices/${sampleSerial}/tasks" \\\n  -H "Authorization: Bearer ${sampleKey}" -H "Content-Type: application/json" \\\n  -d '{"skill":"mt5","action":"read_positions","params":{"account_id":"${sampleAcc}"}}'`,
+            python: `t = gw.create_task("${sampleSerial}", "mt5", "read_positions", {"account_id": "${sampleAcc}"})\nres = gw.wait_task(t["task_id"])`,
+          },
+          {
+            title: "5. MT5 Emir Aç (open_order — Önce dry_run:true ile test edin)",
+            method: "POST",
+            path: `/v1/devices/${sampleSerial}/tasks`,
+            curl: `curl -sS -X POST "${cleanBase}/v1/devices/${sampleSerial}/tasks" \\\n  -H "Authorization: Bearer ${sampleKey}" -H "Content-Type: application/json" \\\n  -d '{"skill":"mt5","action":"open_order","idempotency_key":"mumcu-open-101","dry_run":true,"params":{"account_id":"${sampleAcc}","symbol":"XAUUSD","side":"BUY","lot":0.05,"sl":2640.0,"tp":2680.0}}'`,
+            python: `t = gw.create_task(\n    "${sampleSerial}", "mt5", "open_order",\n    {"account_id": "${sampleAcc}", "symbol": "XAUUSD", "side": "BUY", "lot": 0.05, "sl": 2640.0, "tp": 2680.0},\n    idempotency_key="mumcu-open-101",\n    dry_run=True,\n)\nres = gw.wait_task(t["task_id"])`,
+          },
+          {
+            title: "6. MT5 Pozisyon Kapat (close_position — Eşleşme yoksa dokunmaz)",
+            method: "POST",
+            path: `/v1/devices/${sampleSerial}/tasks`,
+            curl: `curl -sS -X POST "${cleanBase}/v1/devices/${sampleSerial}/tasks" \\\n  -H "Authorization: Bearer ${sampleKey}" -H "Content-Type: application/json" \\\n  -d '{"skill":"mt5","action":"close_position","idempotency_key":"mumcu-close-101","dry_run":true,"params":{"account_id":"${sampleAcc}","symbol":"XAUUSD","side":"BUY","lot":0.05}}'`,
+            python: `t = gw.create_task(\n    "${sampleSerial}", "mt5", "close_position",\n    {"account_id": "${sampleAcc}", "symbol": "XAUUSD", "side": "BUY", "lot": 0.05},\n    idempotency_key="mumcu-close-101",\n    dry_run=True,\n)\nres = gw.wait_task(t["task_id"])`,
+          },
+          {
+            title: "7. Görev Durumu Sorgula & Acil Durdurma (Kill-Switch)",
+            method: "GET / POST",
+            path: "/v1/tasks/{task_id} · /v1/kill-switch",
+            curl: `curl -sS "${cleanBase}/v1/tasks/<TASK_ID>" -H "Authorization: Bearer ${sampleKey}"\n# Acil durdurma:\ncurl -sS -X POST "${cleanBase}/v1/kill-switch" -H "Authorization: Bearer ${sampleKey}" -H "Content-Type: application/json" -d '{"active":true,"scope":"client"}'`,
+            python: `gw.get_task("<TASK_ID>")\ngw.kill_switch(True)  # Acil durdurma`,
+          },
+        ];
+
+        const mumcuEnvSnippet = [
+          `DG_ENABLED=false`,
+          `DG_DRY_RUN=true`,
+          `DG_BASE_URL=${cleanBase}`,
+          `DG_API_KEY=${sampleKey}`,
+          `DG_DEVICE_SERIAL=${sampleSerial}`,
+          `DG_ACCOUNT_ID=${sampleAcc}`,
+          createdKey?.webhook_secret ? `DG_WEBHOOK_SECRET=${createdKey.webhook_secret}` : `# DG_WEBHOOK_SECRET=<webhook kullanacaksanız>`,
+        ].join("\n");
+
+        return (
+          <>
+            {/* 1. API Anahtarı Ekle / Sil */}
+            <div className="card">
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
+                <h3 style={{ margin: 0 }}>API Anahtarları (İstemci Projeler)</h3>
+                <div className="row">
+                  <a href="/v1/sdk/python" download="device_gateway_client.py"><button type="button">Python SDK İndir</button></a>
+                  <a href="/docs" target="_blank" rel="noreferrer"><button type="button">Swagger / OpenAPI</button></a>
+                </div>
+              </div>
+              <p className="page-desc">
+                Mumcu, Lot veya yeni bir otomasyon projesinin bu servise erişmesi için proje başına kapsamlı API anahtarı oluşturun veya iptal edin.
+              </p>
+
+              <form onSubmit={addClient} style={{ marginBottom: 14 }}>
+                <div className="row" style={{ marginBottom: 8 }}>
+                  <input style={{ maxWidth: 180 }} placeholder="Proje adı (ör. mumcu)" value={cliName} onChange={(e) => setCliName(e.target.value)} required />
+                  <select style={{ maxWidth: 190 }} value={cliDeviceScope} onChange={(e) => setCliDeviceScope(e.target.value)} title="İzinli cihaz">
+                    <option value="*">Tüm cihazlar (*)</option>
+                    {devices.map((d) => <option key={d.serial} value={d.serial}>Yalnız: {d.serial}</option>)}
+                  </select>
+                  <input style={{ maxWidth: 320 }} placeholder="Webhook URL (opsiyonel, ör. https://mumcu.../webhook)" value={cliWebhook} onChange={(e) => setCliWebhook(e.target.value)} />
+                  <button className="primary" type="submit">API Anahtarı Üret</button>
+                </div>
+                <div className="row">
+                  {[
+                    { id: "devices:view", label: "Cihazları Gör (devices:view)" },
+                    { id: "devices:control", label: "Kirala & Kontrol (devices:control)" },
+                    { id: "tasks:mt5", label: "MT5 Görevleri (tasks:mt5)" },
+                    { id: "tasks:echo", label: "Echo Test (tasks:echo)" },
+                  ].map((sc) => (
+                    <label className="chk" key={sc.id}>
+                      <input type="checkbox" checked={cliScopes.includes(sc.id)} onChange={() => toggleScope(sc.id)} />
+                      {sc.label}
+                    </label>
+                  ))}
+                </div>
+              </form>
+
+              {createdKey && (
+                <div className="card" style={{ background: "var(--surface-2)" }}>
+                  <strong>{createdKey.name} — Yeni API Anahtarı (güvenlik gereği yalnızca bir kez gösterilir):</strong>
+                  <CmdBox text={createdKey.api_key} />
+                  {createdKey.webhook_secret && (
+                    <>
+                      <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>Webhook HMAC İmza Anahtarı (<code>X-DG-Signature</code> doğrulaması için):</div>
+                      <CmdBox text={createdKey.webhook_secret} />
+                    </>
+                  )}
+                </div>
+              )}
+
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Proje</th><th>İzinli Cihaz</th><th>Kapsamlar</th><th>Webhook</th><th>Oluşturulma</th><th></th></tr></thead>
+                  <tbody>
+                    {clients.length === 0 ? (
+                      <tr><td colSpan={6} className="muted">Henüz API anahtarı yok. Yukarıdan "mumcu" için ilk anahtarınızı üretin.</td></tr>
+                    ) : (
+                      clients.map((c) => (
+                        <tr key={c.id}>
+                          <td><strong>{c.name}</strong></td>
+                          <td className="mono">{(c.allowed_devices || ["*"]).join(", ")}</td>
+                          <td className="mono">{(c.scopes || []).join(", ")}</td>
+                          <td className="mono muted">{c.webhook_url || "—"}</td>
+                          <td className="mono muted">{c.created_at}</td>
+                          <td><button className="danger" onClick={() => removeClient(c.id, c.name)}>Sil / İptal</button></td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-            <div className="row">
-              {[
-                { id: "devices:view", label: "Cihazları Gör" },
-                { id: "devices:control", label: "Kirala & Kontrol Et" },
-                { id: "tasks:echo", label: "Echo Testi" },
-                { id: "tasks:mt5", label: "MT5 Görevleri" },
-              ].map((sc) => (
-                <label className="chk" key={sc.id}>
-                  <input type="checkbox" checked={cliScopes.includes(sc.id)} onChange={() => toggleScope(sc.id)} />
-                  {sc.label}
-                </label>
+
+            {/* 2. Mumcu / İstemci .env Ayar Paketi */}
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>Mumcu-v2 Bağlantı Bilgileri (.env Şablonu)</h3>
+              <p className="page-desc">
+                Aşağıdaki cihaz ve hesap seçimini yaptığınızda hem Mumcu <code>.env</code> bloğu hem de tüm API örnekleri gerçek kimliklerinizle otomatik doldurulur.
+              </p>
+              <div className="row" style={{ marginBottom: 10 }}>
+                <select style={{ maxWidth: 200 }} value={selected} onChange={(e) => setSelected(e.target.value)}>
+                  {devices.length === 0 ? <option value="">Cihaz yok</option> : devices.map((d) => <option key={d.serial} value={d.serial}>Cihaz: {d.serial}</option>)}
+                </select>
+                <select style={{ maxWidth: 240 }} value={apiAccountId} onChange={(e) => setApiAccountId(e.target.value)}>
+                  {accounts.length === 0 ? <option value="">MT5 hesabı yok</option> : accounts.map((a) => <option key={a.id} value={a.id}>Hesap: {a.label} ({a.id})</option>)}
+                </select>
+              </div>
+              <CmdBox text={mumcuEnvSnippet} />
+            </div>
+
+            {/* 3. Canlı API Komutları Rehberi */}
+            <div className="card">
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>API Komut Rehberi (Emir Gönderme & Bilgi Alma)</h3>
+                  <div className="muted" style={{ fontSize: 12 }}>Taban adres: <span className="mono">{cleanBase}/v1</span> · Kimlik: <span className="mono">Authorization: Bearer &lt;api_key&gt;</span></div>
+                </div>
+                <div className="row">
+                  <button className={apiLang === "curl" ? "active" : ""} onClick={() => setApiLang("curl")}>cURL</button>
+                  <button className={apiLang === "python" ? "active" : ""} onClick={() => setApiLang("python")}>Python SDK</button>
+                </div>
+              </div>
+
+              {apiLang === "python" && (
+                <div className="step">
+                  <h4>0. Python SDK Kurulumu (Tek Dosya — yalnız httpx)</h4>
+                  <CmdBox text={`curl -sSL "${cleanBase}/v1/sdk/python" -o device_gateway_client.py\n\nfrom device_gateway_client import DeviceGatewayClient\ngw = DeviceGatewayClient("${cleanBase}", "${sampleKey}")`} />
+                </div>
+              )}
+
+              {apiExamples.map((ex) => (
+                <div className="step" key={ex.title}>
+                  <h4>
+                    {ex.title}{" "}
+                    <span className="mono muted" style={{ fontWeight: 400 }}>({ex.method} {ex.path})</span>
+                  </h4>
+                  <CmdBox text={apiLang === "curl" ? ex.curl : ex.python} />
+                </div>
               ))}
             </div>
-          </form>
-
-          {createdKey && (
-            <div className="card" style={{ background: "var(--surface-2)" }}>
-              <strong>{createdKey.name} — Yeni API Anahtarı (yalnızca bir kez gösterilir):</strong>
-              <CmdBox text={createdKey.api_key} />
-              <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>Hazır Python SDK kullanım örneği:</div>
-              <CmdBox
-                text={`from device_gateway_client import DeviceGatewayClient\nwith DeviceGatewayClient("${cleanBase}", "${createdKey.api_key}") as gw:\n    gw.lease("${selected || "galaxy_a11"}")\n    t = gw.create_task("${selected || "galaxy_a11"}", "echo", "ping", {"message": "merhaba"})\n    print(gw.wait_task(t["task_id"]))`}
-              />
-            </div>
-          )}
-
-          <table>
-            <thead><tr><th>Proje</th><th>İzinler</th><th>Webhook</th><th>Oluşturulma</th><th></th></tr></thead>
-            <tbody>
-              {clients.length === 0 ? (
-                <tr><td colSpan={5} className="muted">Henüz proje anahtarı oluşturulmadı.</td></tr>
-              ) : (
-                clients.map((c) => (
-                  <tr key={c.id}>
-                    <td><strong>{c.name}</strong></td>
-                    <td className="mono">{(c.scopes || []).join(", ")}</td>
-                    <td className="mono muted">{c.webhook_url || "—"}</td>
-                    <td className="mono muted">{c.created_at}</td>
-                    <td><button className="danger" onClick={() => removeClient(c.id, c.name)}>İptal Et</button></td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
+          </>
+        );
+      })()}
 
       {/* ---- 6. DENETİM ---- */}
       {tab === "audit" && (
