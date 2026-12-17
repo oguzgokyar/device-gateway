@@ -6,6 +6,7 @@ import asyncio
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
+from gateway.config import resolve_public_url
 from gateway.hub.protocol import (
     CLOSE_AUTH_FAILED,
     CLOSE_UPGRADE_REQUIRED,
@@ -50,7 +51,7 @@ async def agent_connect(ws: WebSocket) -> None:
 
     # 2. Protokol sürüm denetimi (E9)
     if hello.proto < MIN_SUPPORTED_PROTO:
-        agent_url = f"{cfg.public_url.rstrip('/')}/agent/v1/phone_agent.py"
+        agent_url = f"{resolve_public_url(db, cfg)}/agent/v1/phone_agent.py"
         await ws.send_json(upgrade_required_message(agent_url))
         await ws.close(code=CLOSE_UPGRADE_REQUIRED, reason="upgrade_required")
         return

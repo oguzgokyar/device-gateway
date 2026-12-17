@@ -111,3 +111,35 @@ def test_admin_command_and_screenshot_over_ws(tmp_path: Path):
             assert resp_holder["s"].status_code == 200
             assert resp_holder["s"].headers["content-type"] == "image/png"
             assert resp_holder["s"].content == fake_png
+
+
+def test_admin_settings_public_url_propagates_everywhere(tmp_path: Path):
+    app = create_app(Settings(data_dir=str(tmp_path), public_url="http://127.0.0.1:8600", ping_interval_s=60.0))
+    with TestClient(app) as client:
+        client.post("/admin/auth/setup", json={"password": "admin-parola-2026"})
+
+        # Geçersiz URL reddedilir
+        assert client.put("/admin/settings", json={"public_url": "ftp://bad"}).status_code == 400
+
+        # Yeni VPS alan adını kaydet
+        upd = client.put("/admin/settings", json={"public_url": "https://cihaz.atolyehanem.com/"})
+        assert upd.status_code == 200
+        assert upd.json()["public_url"] == "https://cihaz.atolyehanem.com"
+        assert upd.json()["ws_url"] == "wss://cihaz.atolyehanem.com/agent/v1/connect"
+
+        # 1. Yeni cihaz oluşturmada install_command yeni URL ile üretilmeli
+        created = client.post("/admin/devices", json={"serial": "galaxy_a11"}).json()
+        token = created["token"]
+        assert "https://cihaz.atolyehanem.com/admin/agent/install.sh" in created["install_command"]
+
+        # 2. install.sh içeriğindeki hem HTTP hem WSS adresleri yeni URL olmalı
+        script = client.get(f"/admin/agent/install.sh?device=galaxy_a11&token={token}").text
+        assert "https://cihaz.atolyehanem.com/agent/v1/phone_agent.py" in script
+        assert "wss://cihaz.atolyehanem.com/agent/v1/connect" in script
+
+        # 3. WS upgrade_required mesajındaki agent_url yeni URL olmalı
+        with client.websocket_connect("/agent/v1/connect") as ws:
+            ws.send_json({"type": "hello", "proto": 0, "device_serial": "galaxy_a11", "token": token})
+            msg = ws.receive_json()
+            assert msg["type"] == "upgrade_required"
+            assert msg["agent_url"] == "https://cihaz.atolyehanem.com/agent/v1/phone_agent.py"

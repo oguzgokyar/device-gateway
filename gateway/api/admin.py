@@ -8,6 +8,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from gateway.config import resolve_public_url
 from gateway.devices.audit import record_audit
 from gateway.devices.driver import DeviceDriver
 from gateway.hub.agent_hub import CommandFailed, CommandTimeout, DeviceOffline
@@ -74,6 +75,10 @@ class CreateAccountRequest(BaseModel):
     max_lot: float = Field(default=0.1, gt=0)
     daily_max_orders: int = Field(default=10, ge=1)
     enabled: bool = True
+
+
+class UpdateSettingsRequest(BaseModel):
+    public_url: str = Field(min_length=1, max_length=256)
 
 
 # ---- Auth ----
@@ -152,7 +157,8 @@ async def admin_create_device(
     except sqlite3.IntegrityError as exc:
         raise HTTPException(status_code=409, detail={"code": "device_exists", "message": "Bu serial zaten kayıtlı"}) from exc
     record_audit(db, "admin", "device.create", device_serial=body.serial, params={"model": body.model})
-    install_cmd = f"curl -sSL '{cfg.public_url.rstrip('/')}/admin/agent/install.sh?device={body.serial}&token={plain}' | bash"
+    base_url = resolve_public_url(db, cfg)
+    install_cmd = f"curl -sSL '{base_url}/admin/agent/install.sh?device={body.serial}&token={plain}' | bash"
     return {
         "device": _sanitize_device(row),
         "token": plain,
@@ -175,7 +181,8 @@ async def admin_rotate_token(
     await hub.drop(serial, reason="token_rotated")
     db.set_device_offline(serial)
     record_audit(db, "admin", "device.rotate_token", device_serial=serial)
-    install_cmd = f"curl -sSL '{cfg.public_url.rstrip('/')}/admin/agent/install.sh?device={serial}&token={plain}' | bash"
+    base_url = resolve_public_url(db, cfg)
+    install_cmd = f"curl -sSL '{base_url}/admin/agent/install.sh?device={serial}&token={plain}' | bash"
     return {"serial": serial, "token": plain, "install_command": install_cmd}
 
 
@@ -395,3 +402,35 @@ async def admin_delete_account(
         raise HTTPException(status_code=404, detail={"code": "account_not_found", "message": "Hesap bulunamadı"})
     record_audit(db, "admin", "account.delete", params={"account_id": account_id})
     return {"ok": True}
+
+
+# ---- Settings (Kanonik Public URL + Sistem Durumu) ----
+
+@router.get("/settings")
+async def admin_get_settings(request: Request, _admin: str = Depends(require_admin)) -> dict[str, Any]:
+    db = request.app.state.db
+    cfg = request.app.state.settings
+    public_url = resolve_public_url(db, cfg)
+    ws_url = ("wss://" + public_url[8:] if public_url.startswith("https://") else "ws://" + public_url[7:] if public_url.startswith("http://") else public_url) + "/agent/v1/connect"
+    return {
+        "public_url": public_url,
+        "ws_url": ws_url,
+        "global_kill_switch": db.get_setting("global_kill_switch", "0") == "1",
+        "allow_live_orders": cfg.allow_live_orders,
+        "skills": request.app.state.skills.names(),
+    }
+
+
+@router.put("/settings")
+async def admin_update_settings(
+    body: UpdateSettingsRequest,
+    request: Request,
+    _admin: str = Depends(require_admin),
+) -> dict[str, Any]:
+    url = body.public_url.strip().rstrip("/")
+    if not (url.startswith("http://") or url.startswith("https://")):
+        raise HTTPException(status_code=400, detail={"code": "invalid_url", "message": "URL http:// veya https:// ile başlamalı"})
+    db = request.app.state.db
+    db.set_setting("public_url", url)
+    record_audit(db, "admin", "settings.update", params={"public_url": url})
+    return await admin_get_settings(request, _admin)

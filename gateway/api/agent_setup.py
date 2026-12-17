@@ -6,6 +6,7 @@ import pathlib
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
+from gateway.config import resolve_public_url
 from gateway.security.device_tokens import verify_token
 
 router = APIRouter(tags=["agent-setup"])
@@ -49,7 +50,7 @@ async def get_install_script(
     if not _INSTALL_TEMPLATE.exists():
         raise HTTPException(status_code=500, detail="install.sh şablonu bulunamadı")
 
-    http_url = cfg.public_url.rstrip("/")
+    http_url = resolve_public_url(db, cfg)
     ws_url = _ws_url_from_public(http_url)
     device_model = model or dev.get("model") or "Android"
 

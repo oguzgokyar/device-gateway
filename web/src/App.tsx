@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 
-type Tab = "devices" | "setup" | "screen" | "profiles" | "audit";
+type Tab = "devices" | "setup" | "screen" | "profiles" | "audit" | "settings";
 
 async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -40,6 +40,8 @@ export default function App() {
   const [newSerial, setNewSerial] = useState("");
   const [newModel, setNewModel] = useState("Galaxy-A11");
   const [publicUrl, setPublicUrl] = useState(() => window.location.origin);
+  const [sysSettings, setSysSettings] = useState<{ public_url: string; ws_url: string; global_kill_switch: boolean; allow_live_orders: boolean; skills: string[] } | null>(null);
+  const [savedMsg, setSavedMsg] = useState("");
   const [setupDevice, setSetupDevice] = useState<{ serial: string; token: string } | null>(null);
 
   const [selected, setSelected] = useState("");
@@ -62,6 +64,11 @@ export default function App() {
 
   const loadProfiles = async () => setProfiles(await api<any[]>("/admin/profiles"));
   const loadAudit = async () => setAudit(await api<any[]>("/admin/audit?limit=100"));
+  const loadSettings = async () => {
+    const s = await api<any>("/admin/settings");
+    setSysSettings(s);
+    setPublicUrl(s.public_url);
+  };
 
   useEffect(() => {
     loadAuth().catch((e) => setErr(e.message));
@@ -70,9 +77,41 @@ export default function App() {
   useEffect(() => {
     if (!auth?.authenticated) return;
     loadDevices().catch(() => {});
+    loadSettings().catch(() => {});
     if (tab === "profiles") loadProfiles().catch(() => {});
     if (tab === "audit") loadAudit().catch(() => {});
   }, [auth?.authenticated, tab]);
+
+  const savePublicUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr("");
+    setSavedMsg("");
+    try {
+      const s = await api<any>("/admin/settings", {
+        method: "PUT",
+        body: JSON.stringify({ public_url: publicUrl.trim() }),
+      });
+      setSysSettings(s);
+      setPublicUrl(s.public_url);
+      setSavedMsg("Ayar kaydedildi. Tüm kurulum betikleri ve WS adresleri güncellendi.");
+    } catch (ex: any) {
+      setErr(ex.message);
+    }
+  };
+
+  const toggleKillSwitch = async () => {
+    if (!sysSettings) return;
+    setErr("");
+    try {
+      await api("/admin/kill-switch", {
+        method: "POST",
+        body: JSON.stringify({ active: !sysSettings.global_kill_switch }),
+      });
+      await loadSettings();
+    } catch (ex: any) {
+      setErr(ex.message);
+    }
+  };
 
   const submitAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -220,7 +259,7 @@ export default function App() {
       <header>
         <strong>Cihaz Köprüsü</strong>
         <nav>
-          {(["devices", "setup", "screen", "profiles", "audit"] as Tab[]).map((t) => (
+          {(["devices", "setup", "screen", "profiles", "audit", "settings"] as Tab[]).map((t) => (
             <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
               {t === "devices"
                 ? "Cihazlar"
@@ -230,7 +269,9 @@ export default function App() {
                     ? "Canlı Ekran"
                     : t === "profiles"
                       ? "Profiller"
-                      : "Denetim"}
+                      : t === "audit"
+                        ? "Denetim"
+                        : "Ayarlar"}
             </button>
           ))}
           <button
@@ -304,11 +345,14 @@ export default function App() {
           </div>
 
           <div className="step">
-            <h4>2. Telefonun Erişeceği Sunucu Adresi</h4>
-            <input style={{ maxWidth: 420 }} value={publicUrl} onChange={(e) => setPublicUrl(e.target.value)} placeholder="https://cihaz.atolyehanem.com" />
+            <h4>2. Sunucu Adresi (Ayarlar'dan Yönetilir)</h4>
+            <div className="row">
+              <span className="mono">{cleanBase}</span>
+              <button type="button" onClick={() => setTab("settings")}>URL'yi Değiştir</button>
+            </div>
             {isLocalhost && (
               <div className="warn">
-                Uyarı: Telefon 127.0.0.1 adresine erişemez. Aynı Wi-Fi'daki bilgisayar IP'sini (ör. http://192.168.1.50:8600) veya Cloudflare Tunnel / alan adınızı yazın.
+                Uyarı: Telefon 127.0.0.1 adresine erişemez. Ayarlar sekmesinden bilgisayarın yerel IP'sini veya VPS alan adınızı (ör. https://cihaz.atolyehanem.com) kaydedin.
               </div>
             )}
           </div>
@@ -423,6 +467,53 @@ export default function App() {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {tab === "settings" && (
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>Genel Ayarlar</h3>
+          <form onSubmit={savePublicUrl} style={{ marginBottom: 18 }}>
+            <label className="muted" style={{ display: "block", marginBottom: 6 }}>
+              Kanonik Proje URL'si (VPS alan adı veya yerel IP — tüm kurulum betikleri, WSS bağlantısı ve güncelleme adresleri buradan üretilir)
+            </label>
+            <div className="row">
+              <input
+                style={{ maxWidth: 420 }}
+                value={publicUrl}
+                onChange={(e) => setPublicUrl(e.target.value)}
+                placeholder="https://cihaz.atolyehanem.com"
+                required
+              />
+              <button className="primary" type="submit">Kaydet</button>
+            </div>
+            {sysSettings && (
+              <div className="muted mono" style={{ marginTop: 8 }}>
+                Ajan WSS: {sysSettings.ws_url}<br />
+                Ajan İndirme: {sysSettings.public_url}/agent/v1/phone_agent.py
+              </div>
+            )}
+            {savedMsg && <div style={{ color: "var(--ok)", marginTop: 8 }}>{savedMsg}</div>}
+          </form>
+
+          <hr style={{ border: 0, borderTop: "1px solid var(--border)", margin: "16px 0" }} />
+
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <div>
+              <strong>Global Acil Durdurma (Kill-Switch)</strong>
+              <div className="muted" style={{ fontSize: 12 }}>Aktifken tüm istemci görevleri anında reddedilir.</div>
+            </div>
+            <button className={sysSettings?.global_kill_switch ? "danger" : ""} onClick={toggleKillSwitch}>
+              {sysSettings?.global_kill_switch ? "AKTİF — Kapat" : "Pasif — Etkinleştir"}
+            </button>
+          </div>
+
+          {sysSettings && (
+            <div className="muted" style={{ marginTop: 16, fontSize: 12 }}>
+              Kayıtlı beceriler: <span className="mono">{sysSettings.skills.join(", ")}</span> · Canlı emir modu:{" "}
+              <strong className="mono">{sysSettings.allow_live_orders ? "AÇIK" : "KAPALI (dry-run)"}</strong>
+            </div>
+          )}
         </div>
       )}
     </div>
