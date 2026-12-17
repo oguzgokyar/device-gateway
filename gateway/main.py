@@ -15,7 +15,7 @@ from gateway.api.admin import router as admin_router
 from gateway.api.agent_setup import router as agent_setup_router
 from gateway.api.events import EventBus
 from gateway.api.v1 import router as v1_router
-from gateway.config import Settings, get_settings
+from gateway.config import Settings, get_settings, resolve_app_commit
 from gateway.devices.leases import LeaseManager
 from gateway.devices.tasks import TaskManager
 from gateway.hub.agent_hub import AgentHub
@@ -26,7 +26,6 @@ from gateway.skills.echo import EchoSkill
 from gateway.skills.mt5 import MT5Skill
 from gateway.skills.registry import SkillRegistry
 from gateway.storage.db import Database
-from gateway.updater import get_current_commit
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -89,7 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "status": "ok",
             "version": __version__,
-            "commit": get_current_commit(cfg.app_commit),
+            "commit": resolve_app_commit(cfg),
             "proto": PROTO_VERSION,
             "devices_online": len(hub.list_agents()),
             "skills": skills.names(),

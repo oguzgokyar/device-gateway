@@ -8,7 +8,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from gateway.config import resolve_public_url
+from gateway.config import resolve_app_commit, resolve_public_url
 from gateway.devices.audit import record_audit
 from gateway.devices.driver import DeviceDriver
 from gateway.hub.agent_hub import CommandFailed, CommandTimeout, DeviceOffline
@@ -85,6 +85,8 @@ class CreateAccountRequest(BaseModel):
 class UpdateSettingsRequest(BaseModel):
     public_url: Optional[str] = Field(default=None, max_length=256)
     github_repo: Optional[str] = Field(default=None, max_length=128)
+    deploy_webhook_url: Optional[str] = Field(default=None, max_length=512)
+    deploy_webhook_token: Optional[str] = Field(default=None, max_length=512)
 
 
 # ---- Auth ----
@@ -459,7 +461,6 @@ async def admin_delete_account(
 @router.get("/settings")
 async def admin_get_settings(request: Request, _admin: str = Depends(require_admin)) -> dict[str, Any]:
     from gateway import __version__
-    from gateway.updater import get_current_commit
 
     db = request.app.state.db
     cfg = request.app.state.settings
@@ -473,8 +474,10 @@ async def admin_get_settings(request: Request, _admin: str = Depends(require_adm
         "allow_live_orders": cfg.allow_live_orders,
         "skills": request.app.state.skills.names(),
         "version": __version__,
-        "commit": get_current_commit(cfg.app_commit),
+        "commit": resolve_app_commit(cfg),
         "github_repo": repo,
+        "deploy_webhook_configured": bool(db.get_setting("deploy_webhook_url", "").strip()),
+        "deploy_token_configured": bool(db.get_setting("deploy_webhook_token", "").strip()),
     }
 
 
@@ -498,60 +501,102 @@ async def admin_update_settings(
             raise HTTPException(status_code=400, detail={"code": "invalid_repo", "message": "Repo 'kullanici/repo' biçiminde olmalı"})
         db.set_setting("github_repo", repo)
         changed["github_repo"] = repo
+    if body.deploy_webhook_url is not None:
+        wh = body.deploy_webhook_url.strip()
+        if wh and not (wh.startswith("http://") or wh.startswith("https://")):
+            raise HTTPException(status_code=400, detail={"code": "invalid_webhook", "message": "Coolify Webhook URL http:// veya https:// ile başlamalı"})
+        db.set_setting("deploy_webhook_url", wh)
+        changed["deploy_webhook_configured"] = bool(wh)
+    if body.deploy_webhook_token is not None:
+        tok = body.deploy_webhook_token.strip()
+        db.set_setting("deploy_webhook_token", tok)
+        changed["deploy_token_configured"] = bool(tok)
     record_audit(db, "admin", "settings.update", params=changed)
     return await admin_get_settings(request, _admin)
 
 
 @router.get("/update/check")
 async def admin_check_update(request: Request, _admin: str = Depends(require_admin)) -> dict[str, Any]:
-    """GitHub Releases (`latest`) ile çalışan sürümü karşılaştırır."""
-    from gateway.updater import check_github_release, get_current_commit
+    """GitHub `master` son commit'ini Coolify SOURCE_COMMIT ile karşılaştırır."""
+    import httpx
 
     db = request.app.state.db
     cfg = request.app.state.settings
     repo = db.get_setting("github_repo", "").strip() or cfg.github_repo
+    current = resolve_app_commit(cfg)
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "device-gateway"}
+    if cfg.github_token:
+        headers["Authorization"] = f"Bearer {cfg.github_token}"
+
     try:
-        return await check_github_release(repo, get_current_commit(cfg.app_commit), github_token=cfg.github_token)
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(f"https://api.github.com/repos/{repo}/commits/master", headers=headers)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail={"code": "github_error", "message": str(exc)}) from exc
+        raise HTTPException(status_code=502, detail={"code": "github_unreachable", "message": f"GitHub'a ulaşılamadı: {exc}"}) from exc
+
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=502, detail={"code": "github_error", "message": f"GitHub HTTP {resp.status_code}"})
+
+    data = resp.json()
+    latest_sha = str(data.get("sha", ""))[:7]
+    commit_info = data.get("commit") or {}
+    message = str(commit_info.get("message", "")).splitlines()[0] if commit_info.get("message") else ""
+    date = (commit_info.get("committer") or {}).get("date", "")
+    update_available = bool(latest_sha) and current not in ("", "dev", "unknown") and not latest_sha.startswith(current)
+    return {
+        "repo": repo,
+        "current_commit": current,
+        "latest_commit": latest_sha,
+        "latest_message": message,
+        "latest_date": date,
+        "update_available": update_available,
+    }
 
 
-@router.post("/update/apply")
-async def admin_apply_update(
-    request: Request,
-    force: bool = False,
-    _admin: str = Depends(require_admin),
-) -> dict[str, Any]:
-    """Webhook olmadan doğrudan GitHub `latest` paketini indirir, eski sürümü silip yenisini kurar."""
-    import asyncio
-    import os
-    from pathlib import Path
-    from gateway.updater import apply_github_update, get_current_commit
+@router.post("/update/deploy")
+async def admin_trigger_coolify_deploy(request: Request, _admin: str = Depends(require_admin)) -> dict[str, Any]:
+    """Coolify Deploy Webhook URL'sini (varsa Bearer Token ile) tetikler."""
+    import httpx
 
     db = request.app.state.db
-    cfg = request.app.state.settings
-    repo = db.get_setting("github_repo", "").strip() or cfg.github_repo
-    target_dir = Path(cfg.data_dir) / "app" if cfg.data_dir != ":memory:" else Path("./data/app")
-
-    try:
-        res = await apply_github_update(
-            repo,
-            target_dir,
-            get_current_commit(cfg.app_commit),
-            force=force,
-            github_token=cfg.github_token,
+    webhook_url = db.get_setting("deploy_webhook_url", "").strip()
+    webhook_token = db.get_setting("deploy_webhook_token", "").strip()
+    if not webhook_url:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "webhook_not_configured",
+                "message": "Önce Ayarlar'dan Coolify Deploy Webhook URL'sini kaydedin.",
+            },
         )
+
+    headers: dict[str, str] = {"Accept": "application/json"}
+    if webhook_token:
+        headers["Authorization"] = f"Bearer {webhook_token}"
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            # Coolify v4 webhook'ları GET veya POST kabul eder; POST standarttır
+            resp = await client.post(webhook_url, headers=headers)
+            if resp.status_code == 405:
+                resp = await client.get(webhook_url, headers=headers)
     except Exception as exc:
-        record_audit(db, "admin", "update.apply", ok=False, error=str(exc))
-        raise HTTPException(status_code=502, detail={"code": "update_failed", "message": str(exc)}) from exc
+        record_audit(db, "admin", "update.coolify_deploy", ok=False, error=str(exc))
+        raise HTTPException(status_code=502, detail={"code": "coolify_unreachable", "message": f"Coolify'a ulaşılamadı: {exc}"}) from exc
 
-    record_audit(db, "admin", "update.apply", ok=True, params={"updated": res.get("updated"), "latest": res.get("latest_commit")})
+    ok = 200 <= resp.status_code < 300
+    record_audit(db, "admin", "update.coolify_deploy", ok=ok, error=None if ok else f"HTTP {resp.status_code}")
+    if not ok:
+        raise HTTPException(
+            status_code=502,
+            detail={"code": "coolify_error", "message": f"Coolify HTTP {resp.status_code} döndü (Token/URL kontrol edin)"},
+        )
 
-    if res.get("updated") and cfg.env == "prod":
-        async def _delayed_exit() -> None:
-            await asyncio.sleep(1.0)
-            os._exit(0)
-
-        asyncio.create_task(_delayed_exit())
-
-    return res
+    detail_msg = "Coolify deploy tetiklendi. GitHub'dan yeni sürüm çekilip 1-2 dakika içinde devreye alınacak."
+    try:
+        body = resp.json()
+        if isinstance(body, dict) and body.get("message"):
+            detail_msg = f"Coolify: {body['message']}"
+    except Exception:
+        pass
+    return {"ok": True, "message": detail_msg}

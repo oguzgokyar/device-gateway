@@ -151,7 +151,16 @@ def test_admin_settings_public_url_propagates_everywhere(tmp_path: Path):
         assert diag.status_code == 200
         assert diag.json()["passed"] == 8 and diag.json()["total"] == 8
 
-        # 5. GitHub repo ayarı güncellenebilir
-        upd2 = client.put("/admin/settings", json={"github_repo": "oguzgokyar/device-gateway"})
+        # 5. Coolify webhook ayarlı değilken deploy -> 400; kaydedince configured=True
+        assert client.post("/admin/update/deploy").status_code == 400
+        upd2 = client.put(
+            "/admin/settings",
+            json={
+                "github_repo": "oguzgokyar/device-gateway",
+                "deploy_webhook_url": "https://coolify.example.com/api/v1/deploy?uuid=abc&force=false",
+                "deploy_webhook_token": "tok_test_123",
+            },
+        )
         assert upd2.status_code == 200
-        assert upd2.json()["github_repo"] == "oguzgokyar/device-gateway"
+        assert upd2.json()["deploy_webhook_configured"] is True
+        assert upd2.json()["deploy_token_configured"] is True

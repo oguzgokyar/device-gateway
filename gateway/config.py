@@ -27,6 +27,16 @@ def get_settings() -> Settings:
     return Settings()
 
 
+def resolve_app_commit(cfg: Settings) -> str:
+    """Coolify'ın enjekte ettiği SOURCE_COMMIT veya DG_APP_COMMIT bilgisini (7 karakter) döner."""
+    import os
+
+    raw = (os.environ.get("SOURCE_COMMIT") or cfg.app_commit or "dev").strip()
+    if raw in ("", "unknown"):
+        return "dev"
+    return raw[:7]
+
+
 def resolve_public_url(db: object, cfg: Settings) -> str:
     """Kanonik genel URL: önce DB ayarından (`public_url`), yoksa ortam değişkeninden okur."""
     saved = db.get_setting("public_url", "").strip() if hasattr(db, "get_setting") else ""

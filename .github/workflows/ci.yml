@@ -1,15 +1,12 @@
-name: CI & Release Bundle
+name: CI
 
 on:
   push:
     branches: [master, main]
   pull_request:
 
-permissions:
-  contents: write
-
 jobs:
-  test-and-release:
+  test-and-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -33,20 +30,3 @@ jobs:
         run: |
           npm ci --silent || npm install --silent
           npm run build
-
-      - name: Publish latest self-update bundle
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          SHORT_SHA="${GITHUB_SHA::7}"
-          COMMIT_MSG="$(git log -1 --pretty=%s)"
-          printf '{"commit":"%s","built_at":"%s"}\n' "$SHORT_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > version.json
-          tar -czf device-gateway-bundle.tar.gz gateway agent web/dist version.json
-          NOTES="$(printf 'commit: %s\n%s' "$SHORT_SHA" "$COMMIT_MSG")"
-          if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest device-gateway-bundle.tar.gz --clobber
-            gh release edit latest --title "build-${SHORT_SHA}" --notes "$NOTES"
-          else
-            gh release create latest device-gateway-bundle.tar.gz --title "build-${SHORT_SHA}" --notes "$NOTES"
-          fi
