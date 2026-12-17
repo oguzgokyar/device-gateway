@@ -270,6 +270,8 @@ async def admin_screenshot(
         raise HTTPException(status_code=503, detail={"code": "device_offline", "message": str(exc)}) from exc
     except (CommandTimeout, CommandFailed) as exc:
         raise HTTPException(status_code=502, detail={"code": "command_failed", "message": str(exc)}) from exc
+    if not png or len(png) < 24:
+        raise HTTPException(status_code=502, detail={"code": "empty_screenshot", "message": "Cihaz boş ekran görüntüsü döndü (ADB bağlantısını kontrol edin)"})
     return Response(content=png, media_type="image/png")
 
 

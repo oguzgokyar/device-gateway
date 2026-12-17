@@ -191,13 +191,14 @@ def _execute_single(target: str, action: str, params: dict[str, Any]) -> dict[st
         if rc != 0 or not raw or len(raw) < 100:
             _adb(target, "shell", "screencap", "-p", "/data/local/tmp/.dg.png")
             rc2, raw2 = _adb(target, "exec-out", "cat", "/data/local/tmp/.dg.png", binary=True)
+            _adb(target, "shell", "rm", "-f", "/data/local/tmp/.dg.png")
             if rc2 == 0 and raw2 and len(raw2) > 100:
                 raw = raw2
                 rc = 0
         if rc != 0 or not raw or len(raw) < 100:
             err_text = raw.decode("utf-8", errors="replace").strip() if isinstance(raw, bytes) else str(raw)
             if not err_text:
-                err_text = f"ADB hedefi yanıt vermedi ({target}). 'adb connect 127.0.0.1:PORT' kontrol edin."
+                err_text = f"ADB hedefi yanıt vermedi ({target}). Telefonda 'adb devices' kontrol edin."
             raise ActionError("adb_unreachable", err_text)
         b64 = base64.b64encode(raw if isinstance(raw, bytes) else raw.encode()).decode("ascii")
         return {"image_b64": b64, "format": "png", "battery": _read_battery(target)}

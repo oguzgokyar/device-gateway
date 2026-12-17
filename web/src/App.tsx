@@ -217,14 +217,37 @@ export default function App() {
   const refreshShot = async () => {
     if (!selected) return;
     setErr("");
-    const res = await fetch(`/admin/devices/${selected}/screenshot?t=${Date.now()}`, { credentials: "include" });
-    if (!res.ok) {
-      setErr("Ekran görüntüsü alınamadı. Telefonun çevrimiçi (online) olduğundan emin olun.");
-      return;
+    try {
+      const res = await fetch(`/admin/devices/${selected}/screenshot?t=${Date.now()}`, { credentials: "include" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        const msg = body?.detail?.message || body?.detail || `HTTP ${res.status}`;
+        setErr(`Ekran görüntüsü alınamadı: ${msg}`);
+        return;
+      }
+      const blob = await res.blob();
+      if (shotUrl) URL.revokeObjectURL(shotUrl);
+      setShotUrl(URL.createObjectURL(blob));
+    } catch (ex: any) {
+      setErr(`Ekran görüntüsü isteği başarısız: ${ex.message}`);
     }
-    const blob = await res.blob();
-    if (shotUrl) URL.revokeObjectURL(shotUrl);
-    setShotUrl(URL.createObjectURL(blob));
+  };
+
+  const pingDevice = async () => {
+    if (!selected) return;
+    setErr("");
+    setInfo("");
+    try {
+      const t0 = performance.now();
+      const r = await api<any>(`/admin/devices/${selected}/command`, {
+        method: "POST",
+        body: JSON.stringify({ action: "PING", params: {} }),
+      });
+      const ms = Math.round(performance.now() - t0);
+      setInfo(`PING OK (${ms} ms) — ADB hedefi: ${r.data?.target || "?"}, Pil: %${r.data?.battery ?? "?"}`);
+    } catch (ex: any) {
+      setErr(`PING başarısız: ${ex.message}`);
+    }
   };
 
   const sendCmd = async (action: string, params: Record<string, any> = {}) => {
@@ -997,6 +1020,7 @@ export default function App() {
               <button className="primary" onClick={refreshShot}>Ekranı Yenile</button>
             </div>
             <div className="row" style={{ marginBottom: 10 }}>
+              <button onClick={pingDevice}>ADB / PING Testi</button>
               <button onClick={() => sendCmd("WAKE")}>Uyandır</button>
               <button onClick={() => sendCmd("LAUNCH_APP", { package: "net.metaquotes.metatrader5" })}>MT5 Aç</button>
               <button onClick={() => sendCmd("KEY_HOME")}>Ana Ekran</button>
