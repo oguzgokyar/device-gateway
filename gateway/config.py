@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     liveness_timeout_s: float = 45.0
     hello_timeout_s: float = 10.0
     command_timeout_s: float = 20.0
+    allow_live_orders: bool = False
 
 
 def get_settings() -> Settings:
