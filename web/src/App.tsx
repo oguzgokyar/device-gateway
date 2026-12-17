@@ -57,7 +57,7 @@ const CALIBRATION_PRESETS: Record<string, { key: string; label: string }[]> = {
 };
 
 export default function App() {
-  const [auth, setAuth] = useState<{ configured: boolean; authenticated: boolean } | null>(null);
+  const [auth, setAuth] = useState<{ auth_enabled?: boolean; configured: boolean; authenticated: boolean } | null>(null);
   const [password, setPassword] = useState("");
   const [err, setErr] = useState("");
   const [info, setInfo] = useState("");
@@ -764,14 +764,16 @@ export default function App() {
 
         <div className="sidebar-footer">
           <span className="mono muted">v{sysSettings?.version || "0.0.1"}</span>
-          <button
-            onClick={async () => {
-              await api("/admin/auth/logout", { method: "POST" });
-              await loadAuth();
-            }}
-          >
-            Çıkış
-          </button>
+          {auth.auth_enabled && (
+            <button
+              onClick={async () => {
+                await api("/admin/auth/logout", { method: "POST" });
+                await loadAuth();
+              }}
+            >
+              Çıkış
+            </button>
+          )}
         </div>
       </aside>
 
@@ -1540,39 +1542,41 @@ export default function App() {
             </details>
           </div>
 
-          <div className="card">
-            <h3 style={{ marginTop: 0 }}>Yönetici Parolasını Değiştir</h3>
-            <p className="page-desc">Parolanızı değiştirdiğinizde diğer tarayıcılardaki tüm açık oturumlar otomatik sonlandırılır.</p>
-            <form onSubmit={changePassword}>
-              <div className="row">
-                <input
-                  type="password"
-                  style={{ maxWidth: 220 }}
-                  value={curPw}
-                  onChange={(e) => setCurPw(e.target.value)}
-                  placeholder="Mevcut parola"
-                  required
-                />
-                <input
-                  type="password"
-                  style={{ maxWidth: 220 }}
-                  value={newPw}
-                  onChange={(e) => setNewPw(e.target.value)}
-                  placeholder="Yeni parola (en az 8 karakter)"
-                  required
-                />
-                <input
-                  type="password"
-                  style={{ maxWidth: 220 }}
-                  value={newPw2}
-                  onChange={(e) => setNewPw2(e.target.value)}
-                  placeholder="Yeni parola (tekrar)"
-                  required
-                />
-                <button className="primary" type="submit">Parolayı Güncelle</button>
-              </div>
-            </form>
-          </div>
+          {auth.auth_enabled && (
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>Yönetici Parolasını Değiştir</h3>
+              <p className="page-desc">Parolanızı değiştirdiğinizde diğer tarayıcılardaki tüm açık oturumlar otomatik sonlandırılır.</p>
+              <form onSubmit={changePassword}>
+                <div className="row">
+                  <input
+                    type="password"
+                    style={{ maxWidth: 220 }}
+                    value={curPw}
+                    onChange={(e) => setCurPw(e.target.value)}
+                    placeholder="Mevcut parola"
+                    required
+                  />
+                  <input
+                    type="password"
+                    style={{ maxWidth: 220 }}
+                    value={newPw}
+                    onChange={(e) => setNewPw(e.target.value)}
+                    placeholder="Yeni parola (en az 8 karakter)"
+                    required
+                  />
+                  <input
+                    type="password"
+                    style={{ maxWidth: 220 }}
+                    value={newPw2}
+                    onChange={(e) => setNewPw2(e.target.value)}
+                    placeholder="Yeni parola (tekrar)"
+                    required
+                  />
+                  <button className="primary" type="submit">Parolayı Güncelle</button>
+                </div>
+              </form>
+            </div>
+          )}
         </>
       )}
         </main>

@@ -15,15 +15,23 @@ def _setup_client(tmp_path: Path) -> TestClient:
     return client
 
 
-def test_admin_auth_and_device_crud(tmp_path: Path):
+def test_admin_auth_disabled_by_default(tmp_path: Path):
     app = create_app(Settings(data_dir=str(tmp_path), ping_interval_s=60.0))
     with TestClient(app) as client:
-        assert client.get("/admin/auth/status").json() == {"configured": False, "authenticated": False}
+        st = client.get("/admin/auth/status").json()
+        assert st["auth_enabled"] is False and st["authenticated"] is True
+        assert client.get("/admin/devices").status_code == 200
+
+
+def test_admin_auth_and_device_crud(tmp_path: Path):
+    app = create_app(Settings(data_dir=str(tmp_path), admin_auth_enabled=True, ping_interval_s=60.0))
+    with TestClient(app) as client:
+        assert client.get("/admin/auth/status").json() == {"auth_enabled": True, "configured": False, "authenticated": False}
         assert client.get("/admin/devices").status_code == 401
 
         r = client.post("/admin/auth/setup", json={"password": "admin-parola-2026"})
         assert r.status_code == 200
-        assert client.get("/admin/auth/status").json() == {"configured": True, "authenticated": True}
+        assert client.get("/admin/auth/status").json() == {"auth_enabled": True, "configured": True, "authenticated": True}
 
         # Tekrar setup reddedilmeli
         assert client.post("/admin/auth/setup", json={"password": "baska-parola-2026"}).status_code == 409
@@ -77,6 +85,7 @@ def test_admin_can_change_password_even_when_env_hash_set(tmp_path: Path):
     app = create_app(
         Settings(
             data_dir=str(tmp_path),
+            admin_auth_enabled=True,
             admin_password_hash=hash_password("ilk-env-parola"),
             ping_interval_s=60.0,
         )

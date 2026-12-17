@@ -98,8 +98,10 @@ class UpdateSettingsRequest(BaseModel):
 
 @router.get("/auth/status")
 async def auth_status(request: Request) -> dict[str, Any]:
+    cfg = request.app.state.settings
     return {
-        "configured": password_configured(request.app.state.db, request.app.state.settings),
+        "auth_enabled": bool(cfg.admin_auth_enabled),
+        "configured": password_configured(request.app.state.db, cfg),
         "authenticated": is_admin_authenticated(request),
     }
 

@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     env: str = "dev"
     public_url: str = "http://127.0.0.1:8600"
     data_dir: str = "./data"
+    admin_auth_enabled: bool = False
     admin_password_hash: str = ""
     session_secret: str = ""
     ping_interval_s: float = 20.0
