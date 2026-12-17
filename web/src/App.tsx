@@ -785,17 +785,6 @@ export default function App() {
             {sysSettings?.global_kill_switch && <span className="badge err">ACİL DURDURMA AKTİF</span>}
           </div>
           <div className="row">
-            <button
-              type="button"
-              onClick={async () => {
-                const url = `${cleanBase}${TAB_TO_PATH[tab]}`;
-                await navigator.clipboard.writeText(url);
-                setInfo(`Sayfa linki kopyalandı: ${url}`);
-              }}
-              title="Bu sayfanın doğrudan linkini kopyala"
-            >
-              Linki Kopyala
-            </button>
             <button onClick={loadAllOverview}>Yenile</button>
             {tab !== "setup" && (
               <button className="primary" onClick={() => selectTab("setup")}>+ Yeni Cihaz</button>
