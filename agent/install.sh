@@ -89,8 +89,8 @@ fi
 
 # 3. Ilk eslestirme sihirbazi (Android 11+ Kablosuz Hata Ayiklama)
 echo "Kablosuz Hata Ayiklama -> 'Esleme kodu ile cihaz esle' ekranini bolunmus ekranda acin."
-read -r -p "Esleme portu (orn. 37123): " PAIR_PORT
-read -r -p "6 haneli esleme kodu: " PAIR_CODE
+read -r -p "Esleme portu (orn. 37123): " PAIR_PORT </dev/tty
+read -r -p "6 haneli esleme kodu: " PAIR_CODE </dev/tty
 adb pair "127.0.0.1:${PAIR_PORT}" "${PAIR_CODE}"
 
 sleep 1
@@ -98,14 +98,34 @@ MDNS_ADDR=$(adb mdns services 2>/dev/null | awk '/_adb-tls-connect\._tcp/ {print
 if [ -n "$MDNS_ADDR" ]; then
     adb connect "$MDNS_ADDR"
 else
-    read -r -p "Kablosuz Hata Ayiklama ana ekranindaki baglanti portu: " CONN_PORT
+    read -r -p "Kablosuz Hata Ayiklama ana ekranindaki baglanti portu: " CONN_PORT </dev/tty
     adb connect "127.0.0.1:${CONN_PORT}"
 fi
 adb devices
 EOF
 chmod +x "$AGENT_DIR/adb-bagla.sh"
 
-echo "[4/4] Kurulum tamamlandi! Ajan baslatiliyor..."
-echo "ADB bagli degilse tek komutla baglamak icin: cd ~/dg_agent && ./adb-bagla.sh"
+echo "[4/5] Yerel ADB baglantisi kontrol ediliyor..."
+adb start-server >/dev/null 2>&1 || true
+adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
+if ! adb devices | grep -qE '[[:space:]]device$'; then
+    MDNS_ADDR=$(adb mdns services 2>/dev/null | awk '/_adb-tls-connect\._tcp/ {print $NF; exit}')
+    if [ -n "$MDNS_ADDR" ]; then
+        adb connect "$MDNS_ADDR" >/dev/null 2>&1 || true
+    fi
+fi
+
+if ! adb devices | grep -qE '[[:space:]]device$'; then
+    echo "ADB henuz bagli degil."
+    if [ -r /dev/tty ]; then
+        read -r -p "Simdi Kablosuz Hata Ayiklama ile eslemek ister misiniz? (e/h): " ANS </dev/tty || ANS="h"
+        if [ "$ANS" = "e" ] || [ "$ANS" = "E" ]; then
+            "$AGENT_DIR/adb-bagla.sh" || true
+        fi
+    fi
+fi
+
+echo "[5/5] Kurulum tamamlandi! Ajan baslatiliyor..."
+echo "ADB'yi sonradan baglamak icin: cd ~/dg_agent && ./adb-bagla.sh"
 echo "Ileride tekrar baslatmak icin: cd ~/dg_agent && ./start.sh"
 exec "$AGENT_DIR/start.sh"
