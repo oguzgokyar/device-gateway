@@ -551,40 +551,57 @@ async def admin_update_settings(
 
 @router.get("/update/check")
 async def admin_check_update(request: Request, _admin: str = Depends(require_admin)) -> dict[str, Any]:
-    """GitHub `master` son commit'ini Coolify SOURCE_COMMIT ile karşılaştırır."""
-    import httpx
+    """GitHub Releases (`latest`) ile çalışan sürümü karşılaştırır."""
+    from gateway.updater import check_github_release
 
     db = request.app.state.db
     cfg = request.app.state.settings
     repo = db.get_setting("github_repo", "").strip() or cfg.github_repo
-    current = resolve_app_commit(cfg)
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "device-gateway"}
-    if cfg.github_token:
-        headers["Authorization"] = f"Bearer {cfg.github_token}"
+    try:
+        return await check_github_release(repo, resolve_app_commit(cfg), github_token=cfg.github_token)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail={"code": "github_error", "message": str(exc)}) from exc
+
+
+@router.post("/update/apply")
+async def admin_apply_github_update(
+    request: Request,
+    force: bool = False,
+    _admin: str = Depends(require_admin),
+) -> dict[str, Any]:
+    """Webhook olmadan doğrudan GitHub `latest` paketini indirir, eskiyi siler, yenisini kurar."""
+    import asyncio
+    import os
+    from pathlib import Path
+    from gateway.updater import apply_github_update
+
+    db = request.app.state.db
+    cfg = request.app.state.settings
+    repo = db.get_setting("github_repo", "").strip() or cfg.github_repo
+    target_dir = Path(cfg.data_dir) / "app" if cfg.data_dir != ":memory:" else Path("./data/app")
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(f"https://api.github.com/repos/{repo}/commits/master", headers=headers)
+        res = await apply_github_update(
+            repo,
+            target_dir,
+            resolve_app_commit(cfg),
+            force=force,
+            github_token=cfg.github_token,
+        )
     except Exception as exc:
-        raise HTTPException(status_code=502, detail={"code": "github_unreachable", "message": f"GitHub'a ulaşılamadı: {exc}"}) from exc
+        record_audit(db, "admin", "update.apply", ok=False, error=str(exc))
+        raise HTTPException(status_code=502, detail={"code": "update_failed", "message": str(exc)}) from exc
 
-    if resp.status_code >= 400:
-        raise HTTPException(status_code=502, detail={"code": "github_error", "message": f"GitHub HTTP {resp.status_code}"})
+    record_audit(db, "admin", "update.apply", ok=True, params={"updated": res.get("updated"), "latest": res.get("latest_commit")})
 
-    data = resp.json()
-    latest_sha = str(data.get("sha", ""))[:7]
-    commit_info = data.get("commit") or {}
-    message = str(commit_info.get("message", "")).splitlines()[0] if commit_info.get("message") else ""
-    date = (commit_info.get("committer") or {}).get("date", "")
-    update_available = bool(latest_sha) and current not in ("", "dev", "unknown") and not latest_sha.startswith(current)
-    return {
-        "repo": repo,
-        "current_commit": current,
-        "latest_commit": latest_sha,
-        "latest_message": message,
-        "latest_date": date,
-        "update_available": update_available,
-    }
+    if res.get("updated") and cfg.env == "prod":
+        async def _delayed_exit() -> None:
+            await asyncio.sleep(1.0)
+            os._exit(0)
+
+        asyncio.create_task(_delayed_exit())
+
+    return res
 
 
 @router.post("/update/deploy")

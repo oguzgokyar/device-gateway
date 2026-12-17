@@ -422,6 +422,83 @@ export default function App() {
     }
   };
 
+  const applyGithubUpdate = async (force = false) => {
+    if (!window.confirm("GitHub'daki güncel sürüm indirilip eski dosyalar temizlenecek ve uygulama yeniden başlatılacak. Devam edilsin mi?")) return;
+    setErr("");
+    setUpdateBusy(true);
+    const prevCommit = sysSettings?.commit || "dev";
+    setDeployJob({
+      phase: "triggering",
+      elapsed: 0,
+      prevCommit,
+      detail: "GitHub'dan güncel paket indiriliyor...",
+    });
+    try {
+      const r = await api<any>(`/admin/update/apply?force=${force ? "true" : "false"}`, { method: "POST" });
+      setUpdateInfo(r);
+      if (!r.updated) {
+        setUpdateBusy(false);
+        setDeployJob({
+          phase: "done",
+          elapsed: 0,
+          prevCommit,
+          newCommit: r.latest_commit || prevCommit,
+          detail: r.message || "Uygulama zaten güncel.",
+        });
+        return;
+      }
+      const baseCommit = r.previous_commit || prevCommit;
+      setDeployJob({
+        phase: "restarting",
+        elapsed: 0,
+        prevCommit: baseCommit,
+        detail: r.message || "Yeni sürüm kuruldu, sunucu yeniden başlatılıyor...",
+      });
+
+      const started = Date.now();
+      const timer = window.setInterval(() => {
+        const sec = Math.floor((Date.now() - started) / 1000);
+        setDeployJob((cur) => (cur && cur.phase === "restarting" ? { ...cur, elapsed: sec } : cur));
+      }, 1000);
+
+      const poll = window.setInterval(async () => {
+        const sec = Math.floor((Date.now() - started) / 1000);
+        if (sec > 90) {
+          window.clearInterval(timer);
+          window.clearInterval(poll);
+          setUpdateBusy(false);
+          setDeployJob((cur) => (cur ? { ...cur, phase: "done", detail: "Güncelleme uygulandı. Sayfayı yenileyin." } : cur));
+          return;
+        }
+        try {
+          const hr = await fetch("/healthz", { cache: "no-store" });
+          if (hr.ok) {
+            const h = await hr.json();
+            if ((h.commit && h.commit !== baseCommit) || sec >= 4) {
+              window.clearInterval(timer);
+              window.clearInterval(poll);
+              setUpdateBusy(false);
+              setDeployJob({
+                phase: "done",
+                elapsed: sec,
+                prevCommit: baseCommit,
+                newCommit: h.commit || r.latest_commit,
+                detail: `Güncelleme tamamlandı (${baseCommit} → ${h.commit || r.latest_commit})`,
+              });
+              loadSettings().catch(() => {});
+            }
+          }
+        } catch {
+          // yeniden başlarken kısa kesinti normal
+        }
+      }, 2000);
+    } catch (ex: any) {
+      setUpdateBusy(false);
+      setDeployJob({ phase: "error", elapsed: 0, prevCommit, detail: ex.message || "Güncelleme başarısız." });
+      setErr(ex.message);
+    }
+  };
+
   const triggerCoolifyDeploy = async () => {
     if (!window.confirm("Coolify üzerinden GitHub'daki son sürüm çekilip yeni imaj derlenecek ve uygulama güncellenecek. Devam edilsin mi?")) return;
     setErr("");
@@ -1186,62 +1263,29 @@ export default function App() {
 
           <div className="card">
             <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-              <h3 style={{ margin: 0 }}>Uygulama Güncelleme (Coolify Webhook)</h3>
+              <h3 style={{ margin: 0 }}>Uygulama Güncelleme (Doğrudan GitHub)</h3>
               <span className="mono muted">
                 Sürüm: v{sysSettings?.version || "0.0.1"} ({sysSettings?.commit || "dev"})
               </span>
             </div>
             <p className="page-desc">
-              Coolify → Uygulama → <strong>Webhooks → Deploy Webhook</strong> adresini (ve gerekiyorsa Coolify API Token'ını) bir kez kaydedin. Tek tıkla GitHub'dan yeni sürüm çekilip temiz imajla güncellenir.
+              Webhook gerekmeden doğrudan GitHub'daki son sürümü karşılaştırır; farklıysa eski dosyaları silip güncel paketi indirir ve uygulamayı yeniden başlatır.
             </p>
-
-            <form onSubmit={saveUpdateSettings} style={{ marginBottom: 14 }}>
-              <div className="row" style={{ marginBottom: 8 }}>
-                <input
-                  style={{ maxWidth: 260 }}
-                  value={githubRepo}
-                  onChange={(e) => setGithubRepo(e.target.value)}
-                  placeholder="oguzgokyar/device-gateway"
-                  title="GitHub Repo"
-                />
-                <input
-                  style={{ maxWidth: 420 }}
-                  value={deployWebhook}
-                  onChange={(e) => setDeployWebhook(e.target.value)}
-                  placeholder={sysSettings?.deploy_webhook_configured ? "Coolify Webhook URL kayıtlı (değiştirmek için yenisini yazın)" : "Coolify Deploy Webhook URL (https://.../api/v1/deploy?uuid=...)"}
-                />
-              </div>
-              <div className="row">
-                <input
-                  type="password"
-                  style={{ maxWidth: 420 }}
-                  value={deployToken}
-                  onChange={(e) => setDeployToken(e.target.value)}
-                  placeholder={sysSettings?.deploy_token_configured ? "Coolify API Token kayıtlı (değiştirmek için yenisini yazın)" : "Coolify API Token — Bearer (opsiyonel)"}
-                />
-                <button type="submit">Ayarları Kaydet</button>
-              </div>
-            </form>
 
             <div className="row" style={{ marginBottom: 12 }}>
               <button disabled={updateBusy} onClick={checkUpdate}>
-                {updateBusy ? "Kontrol ediliyor..." : "GitHub'ı Kontrol Et"}
+                {updateBusy ? "İşleniyor..." : "Güncellemeyi Kontrol Et"}
               </button>
-              <button
-                className="primary"
-                disabled={updateBusy || !sysSettings?.deploy_webhook_configured}
-                onClick={triggerCoolifyDeploy}
-                title={sysSettings?.deploy_webhook_configured ? "Coolify üzerinden yeni sürümü çek ve deploy et" : "Önce Coolify Deploy Webhook URL kaydedin"}
-              >
-                Coolify ile Şimdi Güncelle
+              <button className="primary" disabled={updateBusy} onClick={() => applyGithubUpdate(false)}>
+                GitHub'dan Şimdi Güncelle
               </button>
-              <span className={`badge ${sysSettings?.deploy_webhook_configured ? "on" : "off"}`}>
-                {sysSettings?.deploy_webhook_configured ? "Coolify Webhook Hazır" : "Webhook Tanımlı Değil"}
-              </span>
+              <button disabled={updateBusy} onClick={() => applyGithubUpdate(true)} title="Aynı sürüm olsa bile GitHub'daki paketi yeniden indirir">
+                Zorla Yenile
+              </button>
             </div>
 
             {updateInfo && (
-              <div className="card" style={{ background: "var(--surface-2)", marginBottom: 0 }}>
+              <div className="card" style={{ background: "var(--surface-2)", marginBottom: 12 }}>
                 <div className="row" style={{ justifyContent: "space-between" }}>
                   <span>
                     Çalışan: <strong className="mono">{updateInfo.current_commit}</strong>
@@ -1254,8 +1298,47 @@ export default function App() {
                   </span>
                 </div>
                 {updateInfo.latest_message && <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>Son değişiklik: {updateInfo.latest_message}</div>}
+                {updateInfo.note && <div className="warn">{updateInfo.note}</div>}
               </div>
             )}
+
+            <details className="guide">
+              <summary>Alternatif: Repo & Coolify Deploy Webhook Ayarları</summary>
+              <form onSubmit={saveUpdateSettings} style={{ marginTop: 10 }}>
+                <div className="row" style={{ marginBottom: 8 }}>
+                  <input
+                    style={{ maxWidth: 260 }}
+                    value={githubRepo}
+                    onChange={(e) => setGithubRepo(e.target.value)}
+                    placeholder="oguzgokyar/device-gateway"
+                    title="GitHub Repo"
+                  />
+                  <input
+                    style={{ maxWidth: 420 }}
+                    value={deployWebhook}
+                    onChange={(e) => setDeployWebhook(e.target.value)}
+                    placeholder={sysSettings?.deploy_webhook_configured ? "Coolify Webhook URL kayıtlı (değiştirmek için yenisini yazın)" : "Coolify Deploy Webhook URL (https://.../api/v1/deploy?uuid=...)"}
+                  />
+                </div>
+                <div className="row">
+                  <input
+                    type="password"
+                    style={{ maxWidth: 420 }}
+                    value={deployToken}
+                    onChange={(e) => setDeployToken(e.target.value)}
+                    placeholder={sysSettings?.deploy_token_configured ? "Coolify API Token kayıtlı (değiştirmek için yenisini yazın)" : "Coolify API Token — Bearer (opsiyonel)"}
+                  />
+                  <button type="submit">Kaydet</button>
+                  <button
+                    type="button"
+                    disabled={updateBusy || !sysSettings?.deploy_webhook_configured}
+                    onClick={triggerCoolifyDeploy}
+                  >
+                    Coolify Webhook ile Güncelle
+                  </button>
+                </div>
+              </form>
+            </details>
           </div>
 
           <div className="card">

@@ -28,9 +28,13 @@ def get_settings() -> Settings:
 
 
 def resolve_app_commit(cfg: Settings) -> str:
-    """Coolify'ın enjekte ettiği SOURCE_COMMIT veya DG_APP_COMMIT bilgisini (7 karakter) döner."""
+    """Önce self-update `version.json`, yoksa Coolify `SOURCE_COMMIT` veya `DG_APP_COMMIT` (7 karakter)."""
     import os
+    from gateway.updater import read_version_commit
 
+    from_bundle = read_version_commit()
+    if from_bundle:
+        return from_bundle
     raw = (os.environ.get("SOURCE_COMMIT") or cfg.app_commit or "dev").strip()
     if raw in ("", "unknown"):
         return "dev"
