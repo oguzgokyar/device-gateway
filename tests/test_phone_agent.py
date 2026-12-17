@@ -87,3 +87,25 @@ def test_launch_app_generic_package(monkeypatch):
     data = agent._execute_action("127.0.0.1:5555", "LAUNCH_APP", {"package": "com.example.app"})
     assert data["package"] == "com.example.app"
     assert any("com.example.app" in a for a in seen)
+
+
+def test_detect_adb_target_falls_back_to_mdns(monkeypatch):
+    agent = _load_agent_module()
+
+    class FakeRes:
+        def __init__(self, stdout: str) -> None:
+            self.stdout = stdout
+
+    def fake_run(cmd, **kwargs):
+        if cmd[:2] == ["adb", "devices"]:
+            return FakeRes("List of devices attached\n\n")
+        if cmd[:2] == ["adb", "connect"] and cmd[2] == "127.0.0.1:5555":
+            return FakeRes("failed to connect to 127.0.0.1:5555")
+        if cmd[:2] == ["adb", "mdns"]:
+            return FakeRes("List of discovered mdns services\nadb-123\t_adb-tls-connect._tcp\t192.168.1.42:41235\n")
+        if cmd[:2] == ["adb", "connect"] and cmd[2] == "192.168.1.42:41235":
+            return FakeRes("connected to 192.168.1.42:41235")
+        return FakeRes("")
+
+    monkeypatch.setattr(agent.subprocess, "run", fake_run)
+    assert agent._detect_adb_target("127.0.0.1:5555") == "192.168.1.42:41235"

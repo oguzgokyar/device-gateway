@@ -62,6 +62,21 @@ def _adb(adb_target: str, *args: str, binary: bool = False) -> tuple[int, bytes 
         return 1, str(exc)
 
 
+def _discover_mdns_adb_target() -> str:
+    """Android 11+ Kablosuz Hata Ayıklama (mDNS _adb-tls-connect._tcp) portunu otomatik bulur."""
+    try:
+        res = subprocess.run(["adb", "mdns", "services"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=4)
+        for line in res.stdout.splitlines():
+            if "_adb-tls-connect._tcp" in line:
+                parts = line.split()
+                for part in reversed(parts):
+                    if ":" in part:
+                        return part.strip()
+    except Exception:
+        pass
+    return ""
+
+
 def _detect_adb_target(preferred: str = "127.0.0.1:5555") -> str:
     try:
         res = subprocess.run(["adb", "devices"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=4)
@@ -71,9 +86,16 @@ def _detect_adb_target(preferred: str = "127.0.0.1:5555") -> str:
             return preferred
         if active:
             return active[0]
+        # 1. Önce standart loopback (5555) dene
         c_res = subprocess.run(["adb", "connect", preferred], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=3)
         if "connected" in c_res.stdout.lower():
             return preferred
+        # 2. Android 11+ mDNS üzerinden aktif Kablosuz Hata Ayıklama portunu otomatik bul ve bağlan
+        mdns_addr = _discover_mdns_adb_target()
+        if mdns_addr:
+            m_res = subprocess.run(["adb", "connect", mdns_addr], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=3)
+            if "connected" in m_res.stdout.lower():
+                return mdns_addr
     except Exception:
         pass
     return preferred

@@ -65,6 +65,47 @@ python phone_agent.py \
 EOF
 chmod +x "$AGENT_DIR/start.sh"
 
+cat << 'EOF' > "$AGENT_DIR/adb-bagla.sh"
+#!/usr/bin/env bash
+set -e
+adb start-server >/dev/null 2>&1 || true
+
+# 1. Zaten bagli mi?
+if adb devices | grep -qE '[[:space:]]device$'; then
+    echo "ADB zaten bagli:"
+    adb devices
+    exit 0
+fi
+
+# 2. mDNS ile otomatik port bulmayi dene (daha once eslendiyse)
+MDNS_ADDR=$(adb mdns services 2>/dev/null | awk '/_adb-tls-connect\._tcp/ {print $NF; exit}')
+if [ -n "$MDNS_ADDR" ]; then
+    echo "Kablosuz ADB portu otomatik bulundu: $MDNS_ADDR"
+    if adb connect "$MDNS_ADDR" | grep -qi connected; then
+        adb devices
+        exit 0
+    fi
+fi
+
+# 3. Ilk eslestirme sihirbazi (Android 11+ Kablosuz Hata Ayiklama)
+echo "Kablosuz Hata Ayiklama -> 'Esleme kodu ile cihaz esle' ekranini bolunmus ekranda acin."
+read -r -p "Esleme portu (orn. 37123): " PAIR_PORT
+read -r -p "6 haneli esleme kodu: " PAIR_CODE
+adb pair "127.0.0.1:${PAIR_PORT}" "${PAIR_CODE}"
+
+sleep 1
+MDNS_ADDR=$(adb mdns services 2>/dev/null | awk '/_adb-tls-connect\._tcp/ {print $NF; exit}')
+if [ -n "$MDNS_ADDR" ]; then
+    adb connect "$MDNS_ADDR"
+else
+    read -r -p "Kablosuz Hata Ayiklama ana ekranindaki baglanti portu: " CONN_PORT
+    adb connect "127.0.0.1:${CONN_PORT}"
+fi
+adb devices
+EOF
+chmod +x "$AGENT_DIR/adb-bagla.sh"
+
 echo "[4/4] Kurulum tamamlandi! Ajan baslatiliyor..."
+echo "ADB bagli degilse tek komutla baglamak icin: cd ~/dg_agent && ./adb-bagla.sh"
 echo "Ileride tekrar baslatmak icin: cd ~/dg_agent && ./start.sh"
 exec "$AGENT_DIR/start.sh"
