@@ -46,6 +46,7 @@ export default function App() {
   const [err, setErr] = useState("");
   const [info, setInfo] = useState("");
   const [tab, setTab] = useState<Tab>("devices");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const [devices, setDevices] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
@@ -420,26 +421,29 @@ export default function App() {
     }
   };
 
-  if (!auth) return <div className="wrap muted">Yükleniyor...</div>;
+  if (!auth) return <div className="auth-wrap muted">Yükleniyor...</div>;
 
   if (!auth.authenticated) {
     return (
-      <div className="wrap" style={{ maxWidth: 420, marginTop: 80 }}>
-        <div className="card">
-          <h2 style={{ marginTop: 0 }}>Cihaz Köprüsü</h2>
-          <p className="muted">
+      <div className="auth-wrap">
+        <div className="card auth-card">
+          <div className="brand-title" style={{ marginBottom: 10 }}>
+            <span className="brand-dot" />
+            <span>Cihaz Köprüsü</span>
+          </div>
+          <p className="muted" style={{ marginTop: 0 }}>
             {auth.configured
               ? "Yönetici parolası ile giriş yapın."
-              : "Hoş geldiniz! İlk kurulum için bir yönetici parolası belirleyin (en az 8 karakter)."}
+              : "Hoş geldiniz! İlk kurulum için yönetici parolası belirleyin (en az 8 karakter)."}
           </p>
           <form onSubmit={submitAuth}>
             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Parola" autoFocus />
-            <div style={{ marginTop: 10 }}>
+            <div style={{ marginTop: 12 }}>
               <button className="primary" type="submit" style={{ width: "100%" }}>
                 {auth.configured ? "Giriş Yap" : "Parolayı Kaydet ve Başla"}
               </button>
             </div>
-            {err && <div className="err">{err}</div>}
+            {err && <div className="err" style={{ marginTop: 10 }}>{err}</div>}
           </form>
         </div>
       </div>
@@ -452,32 +456,72 @@ export default function App() {
     ? `curl -sSL '${cleanBase}/admin/agent/install.sh?device=${encodeURIComponent(setupDevice.serial)}&token=${encodeURIComponent(setupDevice.token)}' | bash`
     : "";
   const setupStatus = setupDevice ? devices.find((d) => d.serial === setupDevice.serial) : null;
-  const anyOnline = devices.some((d) => d.online);
+  const onlineCount = devices.filter((d) => d.online).length;
+  const anyOnline = onlineCount > 0;
   const currentCoords = profiles.find((p) => p.device_serial === selected && p.skill_name === calSkill)?.data?.coords || {};
 
-  const navItems: { id: Tab; label: string }[] = [
-    { id: "devices", label: "Cihazlar" },
-    { id: "setup", label: "Cihaz Kurulumu" },
-    { id: "screen", label: "Ekran & Kalibrasyon" },
-    { id: "accounts", label: "Hesaplar & Test" },
-    { id: "clients", label: "Projeler & API" },
-    { id: "audit", label: "Denetim" },
-    { id: "settings", label: "Ayarlar" },
+  const navGroups: { title: string; items: { id: Tab; label: string; icon: string }[] }[] = [
+    {
+      title: "Cihaz",
+      items: [
+        { id: "devices", label: "Cihazlar", icon: "M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm5 16h.01" },
+        { id: "setup", label: "Cihaz Kurulumu", icon: "M12 5v14M5 12h14" },
+        { id: "screen", label: "Ekran & Kalibrasyon", icon: "M4 5h16v11H4zM8 20h8" },
+      ],
+    },
+    {
+      title: "Yönetim",
+      items: [
+        { id: "accounts", label: "Hesaplar & Test", icon: "M9 12l2 2 4-4M4 6h16v12H4z" },
+        { id: "clients", label: "Projeler & API", icon: "M15 7a4 4 0 1 0-7.7 1.5L3 13v3h3v-2h2v-2h1.5A4 4 0 0 0 15 7z" },
+        { id: "audit", label: "Denetim", icon: "M9 5h11M9 12h11M9 19h11M4 5h.01M4 12h.01M4 19h.01" },
+      ],
+    },
+    {
+      title: "Sistem",
+      items: [
+        { id: "settings", label: "Ayarlar & Güncelleme", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm7.4-3a7.4 7.4 0 0 0-.1-1l2-1.5-2-3.5-2.3.9a7.5 7.5 0 0 0-1.7-1L15 3h-6l-.3 2.9a7.5 7.5 0 0 0-1.7 1l-2.3-.9-2 3.5 2 1.5a7.4 7.4 0 0 0 0 2l-2 1.5 2 3.5 2.3-.9a7.5 7.5 0 0 0 1.7 1L9 21h6l.3-2.9a7.5 7.5 0 0 0 1.7-1l2.3.9 2-3.5-2-1.5c.1-.3.1-.7.1-1z" },
+      ],
+    },
   ];
 
+  const activeTitle = navGroups.flatMap((g) => g.items).find((i) => i.id === tab)?.label || "Cihaz Köprüsü";
+  const selectTab = (t: Tab) => {
+    setTab(t);
+    setSidebarOpen(false);
+  };
+
   return (
-    <div className="wrap">
-      <header>
-        <div className="row">
-          <strong>Cihaz Köprüsü</strong>
-          {sysSettings?.global_kill_switch && <span className="badge err">ACİL DURDURMA AKTİF</span>}
+    <div className="app-shell">
+      <div className={`backdrop ${sidebarOpen ? "open" : ""}`} onClick={() => setSidebarOpen(false)} />
+
+      <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
+        <div className="sidebar-brand">
+          <div className="brand-title">
+            <span className={`brand-dot ${anyOnline ? "" : "off"}`} />
+            <span>Cihaz Köprüsü</span>
+          </div>
+          <span className={`badge ${anyOnline ? "on" : "off"}`}>{onlineCount}/{devices.length}</span>
         </div>
-        <nav>
-          {navItems.map((t) => (
-            <button key={t.id} className={tab === t.id ? "active" : ""} onClick={() => setTab(t.id)}>
-              {t.label}
-            </button>
+
+        <nav className="sidebar-nav">
+          {navGroups.map((g) => (
+            <React.Fragment key={g.title}>
+              <div className="nav-section">{g.title}</div>
+              {g.items.map((item) => (
+                <button key={item.id} className={`nav-btn ${tab === item.id ? "active" : ""}`} onClick={() => selectTab(item.id)}>
+                  <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d={item.icon} />
+                  </svg>
+                  <span>{item.label}</span>
+                </button>
+              ))}
+            </React.Fragment>
           ))}
+        </nav>
+
+        <div className="sidebar-footer">
+          <span className="mono muted">v{sysSettings?.version || "0.0.1"}</span>
           <button
             onClick={async () => {
               await api("/admin/auth/logout", { method: "POST" });
@@ -486,11 +530,29 @@ export default function App() {
           >
             Çıkış
           </button>
-        </nav>
-      </header>
+        </div>
+      </aside>
 
-      {err && <div className="card err" style={{ marginTop: 0 }}>{err}</div>}
-      {info && <div className="card ok-msg" style={{ marginTop: 0 }}>{info}</div>}
+      <div className="main-area">
+        <header className="topbar">
+          <div className="topbar-left">
+            <button className="menu-toggle" onClick={() => setSidebarOpen((v) => !v)} aria-label="Menü">
+              ☰
+            </button>
+            <h1 className="topbar-title">{activeTitle}</h1>
+            {sysSettings?.global_kill_switch && <span className="badge err">ACİL DURDURMA AKTİF</span>}
+          </div>
+          <div className="row">
+            <button onClick={loadAllOverview}>Yenile</button>
+            {tab !== "setup" && (
+              <button className="primary" onClick={() => selectTab("setup")}>+ Yeni Cihaz</button>
+            )}
+          </div>
+        </header>
+
+        <main className="content">
+          {err && <div className="alert err">{err}</div>}
+          {info && <div className="alert ok">{info}</div>}
 
       {/* ---- 1. CİHAZLAR & BAŞLANGIÇ KONTROL LİSTESİ ---- */}
       {tab === "devices" && (
@@ -679,7 +741,7 @@ export default function App() {
 
       {/* ---- 3. CANLI EKRAN & GÖRSEL KALİBRASYON ---- */}
       {tab === "screen" && (
-        <div className="grid2" style={{ gridTemplateColumns: "1.2fr 1fr" }}>
+        <div className="screen-grid">
           <div className="card">
             <h3 style={{ marginTop: 0 }}>Canlı Ekran</h3>
             <p className="page-desc">
@@ -1032,6 +1094,8 @@ export default function App() {
           </div>
         </>
       )}
+        </main>
+      </div>
     </div>
   );
 }
